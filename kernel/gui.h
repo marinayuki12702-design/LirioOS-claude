@@ -393,6 +393,7 @@ static int app_top;                 /* 1 = la aplicación está por encima del t
  * y recibe teclas y ratón como eventos. Ids de ventana: 0 terminal, 1 aplicación, 2.. = ventanas de programas. */
 #define UW_MAX     4
 #define UW_PAD     8
+#define UW_BG      0x3A2D63            /* color del marco y del fondo de las ventanas de programas */
 #define UW_EV_MAX  32
 struct uwin {
     int used;
@@ -1133,7 +1134,7 @@ static void draw_uwin(int i)
 {
     struct uwin *u = &uw[i];
     s32 ow = u->cw + 2 * UW_PAD, oh = TITLE_H + u->ch + UW_PAD;
-    draw_frame(u->x, u->y, ow, oh, u->title, BODY_COLOR, top_visible() == 2 + i);
+    draw_frame(u->x, u->y, ow, oh, u->title, UW_BG, top_visible() == 2 + i);
     for (s32 j = 0; j < u->ch; j++) {
         s32 py = u->y + TITLE_H + j;
         if (py < 0 || py >= fb_h) continue;
@@ -1247,7 +1248,7 @@ static int uw_create(s32 cw, s32 ch, const char *title, u32 owner)
         if (u->used) continue;
         u->pix = (u32 *)kmalloc((u32)(cw * ch) * 4u);
         if (!u->pix) return -1;
-        u32 bg = pack(BODY_COLOR);
+        u32 bg = pack(UW_BG);
         for (s32 k = 0; k < cw * ch; k++) u->pix[k] = bg;
         u->cw = cw; u->ch = ch;
         u->owner = owner;

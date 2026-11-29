@@ -335,10 +335,26 @@ jobs:
             dbl
             sleep 3
             echo "screendump /tmp/archivos2.ppm"
+            # doble clic en lirio.txt: visor de texto
+            dbl
+            sleep 2
+            echo "screendump /tmp/archivos3.ppm"
+            # Atrás, Subir (los dos botones están en el mismo sitio), entrar en imagenes y abrir la primera imagen
+            echo "mouse_move -16 -62"; sleep 0.5
+            echo "mouse_button 1"; sleep 0.3; echo "mouse_button 0"; sleep 1
+            echo "mouse_button 1"; sleep 0.3; echo "mouse_button 0"; sleep 1
+            echo "mouse_move 124 62"; sleep 0.5
+            dbl
+            echo "mouse_move -108 0"; sleep 0.5
+            dbl
+            sleep 2
+            echo "screendump /tmp/archivos4.ppm"
             echo "quit"
           ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot
           convert /tmp/archivos1.ppm ../capturas/archivos1.png
           convert /tmp/archivos2.ppm ../capturas/archivos2.png
+          convert /tmp/archivos3.ppm ../capturas/archivos3.png
+          convert /tmp/archivos4.ppm ../capturas/archivos4.png
 
       - name: Guardar las capturas en el repositorio
         if: always() && github.ref == 'refs/heads/main'

@@ -63,7 +63,7 @@ Kernel propio, escrito en C y ensamblador para x86 de 32 bits. Arranca con GRUB 
 | `font.h` | Fuente 8x16 Latin-1 generada a partir de DejaVu Sans Mono (licencia libre) |
 | `gui_preview.c` | Genera una imagen del escritorio en un PC normal |
 
-## Programas, modo usuario y multitarea (0.15)
+## Programas, modo usuario y multitarea (0.16)
 
 El kernel ya puede ejecutar programas **fuera del kernel**, en el anillo 3 del procesador. Cada programa recibe su propia memoria privada (0x40000000-0x403FFFFF) mediante paginación y no puede leer ni escribir la del kernel: si lo intenta, el procesador lanza una excepción y el kernel lo detiene sin caerse (`ejecutar falla` lo demuestra). Los programas son ejecutables **ELF de 32 bits**, el mismo formato que usa Linux.
 
@@ -89,6 +89,16 @@ El kernel ya puede ejecutar programas **fuera del kernel**, en el anillo 3 del p
 ![Captura real: dos programas con ventana propia a la vez, pintar y reloj](../capturas/ventanas.png)
 
 ![Captura real: tras pulsar Esc en pintar solo queda el reloj](../capturas/ventanas2.png)
+
+**Explorador de archivos como programa:** el explorador que abre el icono "Inicio" y el dock es `user/archivos.c`, un programa de usuario con ventana propia (carpetas, visor de texto con editor, visor de imágenes, archivo nuevo, también en el disco). El comando `explorador clasico` vuelve al que está dentro del kernel y `explorador programa` al normal.
+
+![Captura real: el explorador de archivos como programa de usuario](../capturas/archivos1.png)
+
+![Captura real: dentro de una carpeta](../capturas/archivos2.png)
+
+![Captura real: visor de texto](../capturas/archivos3.png)
+
+![Captura real: visor de imágenes](../capturas/archivos4.png)
 
 Límites: solo se usa el primer GiB de RAM y los programas son estáticos (sin librerías dinámicas). Esto no es todavía compatibilidad con Linux ni con `.exe`: los programas tienen que estar hechos para las llamadas de LirioOS.
 

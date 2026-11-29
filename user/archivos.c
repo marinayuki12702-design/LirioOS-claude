@@ -10,7 +10,7 @@
 #define CELL_H 96
 #define MAX_ENT 15
 
-#define C_BODY  0x241A3F
+#define C_BODY  0x3A2D63
 #define C_TEXT  0xF0E8FF
 #define C_SOFT  0xB9A2F5
 #define C_PINK  0xFF9BD2
@@ -129,7 +129,7 @@ static void archivo_nuevo(void)
 static void boton(int x, int w, const char *t, int id, int dim)
 {
     int hot = (hover == id);
-    ventana_rect(v, x, 8, w, 28, dim ? 0x3A2D63 : (hot ? 0x9B7BE6 : 0x5B4A9A));
+    ventana_rect(v, x, 8, w, 28, dim ? 0x4A3A80 : (hot ? 0x9B7BE6 : 0x6E58B8));
     ventana_texto(v, x + (w - (int)largo(t) * 8) / 2, 14, t, dim ? 0x9C8FCF : 0xFFFFFF, 1);
 }
 
@@ -177,8 +177,8 @@ static void dibujar(void)
         ventana_texto(v, 266, 14, ruta, C_PINK, 1);
         for (int i = 0; i < nent; i++) {
             int cx = 8 + (i % COLS) * CELL_W, cy = 44 + (i / COLS) * CELL_H;
-            if (i == sel) ventana_rect(v, cx + 4, cy + 2, CELL_W - 8, CELL_H - 6, 0x4A3A80);
-            else if (i == hover) ventana_rect(v, cx + 4, cy + 2, CELL_W - 8, CELL_H - 6, 0x33265C);
+            if (i == sel) ventana_rect(v, cx + 4, cy + 2, CELL_W - 8, CELL_H - 6, 0x6E58B8);
+            else if (i == hover) ventana_rect(v, cx + 4, cy + 2, CELL_W - 8, CELL_H - 6, 0x4A3A80);
             int mx = cx + CELL_W / 2;
             if (kinds[i] == 2) {                         /* carpeta */
                 ventana_rect(v, mx - 30, cy + 8, 24, 10, 0xF2A8D2);
