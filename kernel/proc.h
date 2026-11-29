@@ -69,6 +69,7 @@ static const char *proc_err;                        /* por qué no se pudo lanza
 /* En las pruebas en un PC normal no hay anillo 3: solo existe el lector de ELF */
 static void gdt_init(void) { }
 static void paging_init(void) { }
+static void net_map_mmio(u32 phys) { (void)phys; }
 static u32 exc_table[32];
 static void syscall_stub(void) { }
 void timer_irq(void) { ticks++; outb(0x20, 0x20); }
@@ -166,6 +167,17 @@ static void paging_init(void)
                       "mov %%cr0, %0\n\tor $0x80000000, %0\n\tmov %0, %%cr0"
                       : "=&r"(t) : "r"(kernel_cr3) : "memory");
     paging_ok = 1;
+}
+
+/* Marca como memoria sin caché (dispositivo) la zona de 4 MiB donde está la ventana MMIO de una tarjeta.
+ * Hay que hacerlo antes de crear programas: cada uno copia estas entradas al nacer. */
+static void net_map_mmio(u32 phys)
+{
+    if (!paging_ok) return;
+    u32 i = phys >> 22;
+    if (i >= 256 && i < 512) return;
+    kernel_pd[i] = (i << 22) | 0x9B;               /* presente, escritura, 4 MiB, sin caché */
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(kernel_cr3) : "memory");
 }
 
 /* Memoria física de la página de usuario 'va' del programa, o 0 si no existe */

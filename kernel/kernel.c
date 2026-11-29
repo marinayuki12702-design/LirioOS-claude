@@ -404,7 +404,7 @@ static void banner(void)
     con_print(" | |   | | '__| |/ _ \\  | | | \\___ \\ \n", ATTR_PROMPT);
     con_print(" | |___| | |  | | (_) | | |_| |___) |\n", ATTR_PROMPT);
     con_print(" |_____|_|_|  |_|\\___/   \\___/|____/ \n\n", ATTR_PROMPT);
-    con_print("LirioOS kernel 0.16 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
+    con_print("LirioOS kernel 0.17 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
 }
 
 /* Escribe 'v' como 8 cifras hexadecimales */
@@ -514,6 +514,7 @@ static void cmd_disk_edit(const char *cmd, const char *arg)
 }
 
 #include "proc.h"
+#include "net.h"
 
 /* ---------- Interrupciones y temporizador ---------- */
 
@@ -642,6 +643,95 @@ static void cmd_ejecutar(const char *arg)
     }
 }
 
+static void put_ip(u32 ip, u8 attr)
+{
+    for (u32 i = 0; i < 4; i++) {
+        put_num((ip >> (24 - 8 * i)) & 255, attr);
+        if (i < 3) con_putc('.', attr);
+    }
+}
+
+static void put_hex8(u32 v, u8 attr)
+{
+    const char *h = "0123456789abcdef";
+    con_putc(h[(v >> 4) & 15], attr);
+    con_putc(h[v & 15], attr);
+}
+
+static void put_hex16(u32 v, u8 attr) { put_hex8(v >> 8, attr); put_hex8(v, attr); }
+
+static void cmd_red(void)
+{
+    con_print("Red:\n", ATTR_SOFT);
+    con_print("  tarjeta   ", ATTR_NORMAL); con_print(nic_name, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL);
+    if (!nic_send_fn) { con_print("  (no hay tarjeta de red compatible: en VirtualBox elige 'Intel PRO/1000 MT Desktop')\n", ATTR_SOFT); return; }
+    con_print("  MAC       ", ATTR_NORMAL);
+    for (u32 i = 0; i < 6; i++) { put_hex8(nic_mac[i], ATTR_NORMAL); if (i < 5) con_putc(':', ATTR_NORMAL); }
+    con_putc('\n', ATTR_NORMAL);
+    if (!my_ip) { con_print("  sin dirección (prueba 'dhcp')\n", ATTR_SOFT); }
+    else {
+        con_print("  IP        ", ATTR_NORMAL); put_ip(my_ip, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL);
+        con_print("  máscara   ", ATTR_NORMAL); put_ip(my_mask, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL);
+        con_print("  puerta    ", ATTR_NORMAL); put_ip(my_gw, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL);
+        con_print("  DNS       ", ATTR_NORMAL); put_ip(my_dns, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL);
+    }
+    con_print("  paquetes  ", ATTR_NORMAL); put_num(net_rx_count, ATTR_NORMAL); con_print(" recibidos, ", ATTR_NORMAL);
+    put_num(net_tx_count, ATTR_NORMAL); con_print(" enviados\n", ATTR_NORMAL);
+}
+
+static void cmd_pci(void)
+{
+    con_print("Dispositivos PCI:\n", ATTR_SOFT);
+    for (u32 i = 0; i < pci_count; i++) {
+        const struct pci_dev *d = &pci_list[i];
+        con_print("  ", ATTR_NORMAL);
+        put_hex8(d->bus, ATTR_NORMAL); con_putc(':', ATTR_NORMAL); put_hex8(d->dev, ATTR_NORMAL);
+        con_putc('.', ATTR_NORMAL); put_num(d->fn, ATTR_NORMAL);
+        con_print("  ", ATTR_NORMAL); put_hex16(d->vendor, ATTR_NORMAL); con_putc(':', ATTR_NORMAL); put_hex16(d->device, ATTR_NORMAL);
+        con_print("  clase ", ATTR_SOFT); put_hex8(d->cls, ATTR_SOFT); put_hex8(d->sub, ATTR_SOFT);
+        con_putc('\n', ATTR_NORMAL);
+    }
+}
+
+static void cmd_dhcp(void)
+{
+    if (!nic_send_fn) { con_print("dhcp: no hay tarjeta de red\n", ATTR_NORMAL); return; }
+    con_print("Pidiendo dirección...\n", ATTR_SOFT);
+    if (net_dhcp()) { con_print("Listo: ", ATTR_NORMAL); put_ip(my_ip, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL); }
+    else con_print("dhcp: nadie ha respondido\n", ATTR_NORMAL);
+}
+
+static void cmd_resolver(const char *arg)
+{
+    u32 ip;
+    if (arg[0] == 0) { con_print("uso: resolver <nombre>   (por ejemplo: resolver ejemplo.com)\n", ATTR_NORMAL); return; }
+    if (!my_ip) { con_print("resolver: sin red (mira 'red')\n", ATTR_NORMAL); return; }
+    if (net_resolve(arg, &ip)) { put_latin1(arg, ATTR_NORMAL); con_print(" = ", ATTR_NORMAL); put_ip(ip, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL); }
+    else con_print("resolver: no se ha podido resolver ese nombre\n", ATTR_NORMAL);
+}
+
+static void cmd_ping(const char *arg)
+{
+    u32 ip, ms = 0;
+    if (arg[0] == 0) { con_print("uso: ping <ip o nombre>\n", ATTR_NORMAL); return; }
+    if (!my_ip) { con_print("ping: sin red (mira 'red')\n", ATTR_NORMAL); return; }
+    if (!net_resolve(arg, &ip)) { con_print("ping: no se encuentra ese equipo\n", ATTR_NORMAL); return; }
+    con_print("PING ", ATTR_SOFT); put_ip(ip, ATTR_SOFT); con_putc('\n', ATTR_SOFT);
+    u32 ok = 0;
+    for (u32 seq = 1; seq <= 4; seq++) {
+        if (net_ping(ip, seq, &ms)) {
+            ok++;
+            con_print("  respuesta de ", ATTR_NORMAL); put_ip(ip, ATTR_NORMAL);
+            con_print(": seq=", ATTR_NORMAL); put_num(seq, ATTR_NORMAL);
+            con_print(" tiempo=", ATTR_NORMAL); put_num(ms, ATTR_NORMAL); con_print(" ms\n", ATTR_NORMAL);
+        } else {
+            con_print("  sin respuesta: seq=", ATTR_NORMAL); put_num(seq, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL);
+        }
+        if (seq < 4) { u32 t = ticks + 50; while (!net_late(t)) { net_poll(); net_spin(); } }
+    }
+    put_num(ok, ATTR_SOFT); con_print(" de 4 respuestas\n", ATTR_SOFT);
+}
+
 static void cmd_matar(const char *arg)
 {
     u32 pid = 0;
@@ -656,7 +746,7 @@ static void cmd_matar(const char *arg)
 
 static const char *const known_cmds[] = {
     "ayuda", "help", "ls", "cd", "pwd", "cat", "echo", "limpiar", "clear", "about", "uname",
-    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "explorador", "reiniciar", "reboot", "apagar", "halt",
+    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "red", "pci", "ping", "resolver", "dhcp", "explorador", "reiniciar", "reboot", "apagar", "halt",
 };
 #define KNOWN_COUNT (sizeof(known_cmds) / sizeof(known_cmds[0]))
 
@@ -707,26 +797,24 @@ static void run_command(const char *line)
 
     if (str_eq(cmd, "help") || str_eq(cmd, "ayuda")) {
         con_print("Comandos de LirioOS:\n", ATTR_SOFT);
-        con_print("  ayuda           muestra esta ayuda\n", ATTR_NORMAL);
         con_print("  ls [carpeta]    lista los archivos y carpetas\n", ATTR_NORMAL);
         con_print("  cd <carpeta>    entra en una carpeta (cd .. sube, cd / va a la raíz)\n", ATTR_NORMAL);
-        con_print("  pwd             muestra la carpeta actual\n", ATTR_NORMAL);
-        con_print("  cat <archivo>   muestra el contenido de un archivo\n", ATTR_NORMAL);
+        con_print("  pwd, cat <arch> carpeta actual / muestra un archivo\n", ATTR_NORMAL);
         con_print("  echo [texto]    escribe un texto\n", ATTR_NORMAL);
-        con_print("  date            fecha y hora del reloj de la máquina\n", ATTR_NORMAL);
-        con_print("  uptime          cuánto lleva encendido el sistema\n", ATTR_NORMAL);
+        con_print("  date, uptime    fecha y hora / cuánto lleva encendido\n", ATTR_NORMAL);
         con_print("  mem             memoria: total, libre y mapa de la RAM\n", ATTR_NORMAL);
         con_print("  disco           estado del disco duro y de su carpeta 'disco'\n", ATTR_NORMAL);
         con_print("  formatear si    deja el disco como FAT32 vacío (borra todo)\n", ATTR_NORMAL);
-        con_print("  mkdir <ruta>    crea una carpeta (solo dentro de 'disco')\n", ATTR_NORMAL);
-        con_print("  rm <ruta>       borra un archivo o una carpeta vacía (solo en 'disco')\n", ATTR_NORMAL);
+        con_print("  mkdir, rm <ruta> crea carpeta / borra (solo dentro de 'disco')\n", ATTR_NORMAL);
         con_print("  programas       lista los programas incluidos en el sistema\n", ATTR_NORMAL);
-        con_print("  ejecutar <prog> lanza un programa en segundo plano (incluido o .elf del disco)\n", ATTR_NORMAL);
+        con_print("  ejecutar <prog> lanza un programa en segundo plano\n", ATTR_NORMAL);
         con_print("  ps, matar <pid> programas en marcha / detener uno\n", ATTR_NORMAL);
+        con_print("  red, pci        estado de la red / dispositivos PCI\n", ATTR_NORMAL);
+        con_print("  ping <equipo>   comprueba si un equipo responde (ip o nombre)\n", ATTR_NORMAL);
+        con_print("  resolver <nom>  busca la dirección de un nombre (DNS)\n", ATTR_NORMAL);
+        con_print("  dhcp            pide de nuevo una dirección de red\n", ATTR_NORMAL);
         con_print("  explorador      elige qué explorador abre el dock (clasico / programa)\n", ATTR_NORMAL);
-        con_print("  whoami, uname   quién eres y qué sistema es este\n", ATTR_NORMAL);
-        con_print("  limpiar         borra la pantalla\n", ATTR_NORMAL);
-        con_print("  reiniciar, apagar\n", ATTR_NORMAL);
+        con_print("  whoami, uname, limpiar, reiniciar, apagar\n", ATTR_NORMAL);
         con_print("Flecha arriba/abajo: comandos anteriores.\n", ATTR_SOFT);
     } else if (str_eq(cmd, "ls")) {
         if (arg[0] == 0) {
@@ -795,6 +883,16 @@ static void run_command(const char *line)
         } else {
             con_print("uso: explorador clasico   (el del kernel)   |   explorador programa   (el normal)\n", ATTR_NORMAL);
         }
+    } else if (str_eq(cmd, "red")) {
+        cmd_red();
+    } else if (str_eq(cmd, "pci")) {
+        cmd_pci();
+    } else if (str_eq(cmd, "dhcp")) {
+        cmd_dhcp();
+    } else if (str_eq(cmd, "resolver")) {
+        cmd_resolver(arg);
+    } else if (str_eq(cmd, "ping")) {
+        cmd_ping(arg);
     } else if (str_eq(cmd, "ps")) {
         proc_list();
     } else if (str_eq(cmd, "matar")) {
@@ -821,11 +919,11 @@ static void run_command(const char *line)
     } else if (str_eq(cmd, "whoami")) {
         con_print("lirio\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "uname")) {
-        con_print("LirioOS 0.16 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
+        con_print("LirioOS 0.17 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "clear") || str_eq(cmd, "limpiar")) {
         con_clear();
     } else if (str_eq(cmd, "about")) {
-        con_print("LirioOS 0.16 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
+        con_print("LirioOS 0.17 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "reboot") || str_eq(cmd, "reiniciar")) {
         outb(0x64, 0xFE);
     } else if (str_eq(cmd, "halt") || str_eq(cmd, "apagar")) {
@@ -967,6 +1065,14 @@ void kmain(u32 magic, u32 info)
         con_print(fat_mount() ? " (FAT32 montado: carpeta 'disco')\n" : " (sin formato FAT32: escribe 'disco')\n", ATTR_NORMAL);
     }
 
+    {
+        int r = net_init();
+        con_print("Red: ", ATTR_SOFT);
+        if (r == 2) { con_print(nic_name, ATTR_NORMAL); con_print(", IP ", ATTR_NORMAL); put_ip(my_ip, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL); }
+        else if (r == 1) con_print("tarjeta lista, pero sin dirección (escribe 'dhcp')\n", ATTR_NORMAL);
+        else con_print("sin tarjeta compatible (escribe 'pci' para ver qué hay)\n", ATTR_NORMAL);
+    }
+
     for (;;) {
         u32 hpos = hist_n;
 
@@ -978,6 +1084,7 @@ void kmain(u32 magic, u32 info)
             u32 c = input_poll();
             if (!c) {
                 gui_tick();
+                net_poll();                            /* atiende los paquetes que lleguen */
                 sched_reap();                          /* avisa de los programas que han terminado */
                 sched_idle();                          /* deja su turno a los programas, o duerme hasta la siguiente interrupción */
                 continue;

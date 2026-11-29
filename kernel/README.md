@@ -102,6 +102,18 @@ El kernel ya puede ejecutar programas **fuera del kernel**, en el anillo 3 del p
 
 Límites: solo se usa el primer GiB de RAM y los programas son estáticos (sin librerías dinámicas). Esto no es todavía compatibilidad con Linux ni con `.exe`: los programas tienen que estar hechos para las llamadas de LirioOS.
 
+## Red (0.17)
+
+Primera etapa de la red, todo escrito desde cero en `net.h`:
+
+- **PCI**: el kernel recorre el bus y `pci` lista los dispositivos.
+- **Tarjeta Intel e1000** (la de QEMU y la "Intel PRO/1000 MT Desktop" de VirtualBox), con anillos de envío y recepción propios, por sondeo.
+- **Ethernet, ARP, IPv4, ICMP, UDP, DHCP y DNS**. Al arrancar pide una dirección por DHCP.
+- Comandos: `red` (estado), `pci`, `dhcp`, `ping <ip o nombre>`, `resolver <nombre>`.
+
+En VirtualBox: Configuración, Red, Adaptador 1, NAT, y en Avanzadas el tipo **Intel PRO/1000 MT Desktop**. Con otra tarjeta, `red` dice que no hay ninguna compatible.
+Aún no hay TCP: sin él no se puede navegar. Es el siguiente paso (TCP, luego HTTP, luego un navegador).
+
 ## Compilar y probar
 
 ```
@@ -120,4 +132,4 @@ Para probar el disco: en Almacenamiento añade un **disco duro** nuevo (VDI, uno
 
 1. Más aplicaciones reales (el explorador, el visor de imágenes y el editor ya existen): reproductor, ajustes.
 2. Mover las apps del escritorio (explorador, visor, editor) a programas de usuario con ventana, y más llamadas al sistema (texto en cualquier tamaño, imágenes, portapapeles).
-3. Más adelante, y mucho más grande: red, audio, USB (cámara), un navegador y compatibilidad con programas de Linux.
+3. Más adelante, y mucho más grande: TCP/HTTP y navegador sobre la red, audio, USB (cámara) y compatibilidad con programas de Linux.

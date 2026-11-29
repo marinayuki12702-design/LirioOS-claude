@@ -356,6 +356,30 @@ jobs:
           convert /tmp/archivos3.ppm ../capturas/archivos3.png
           convert /tmp/archivos4.ppm ../capturas/archivos4.png
 
+      - name: Probar la red (tarjeta e1000 de QEMU)
+        working-directory: kernel
+        run: |
+          (
+            sleep 12
+            for k in r e d ret; do echo "sendkey $k"; sleep 0.3; done
+            for k in p c i ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 1
+            echo "screendump /tmp/red1.ppm"
+            for k in l i m p i a r ret; do echo "sendkey $k"; sleep 0.3; done
+            for k in p i n g spc 1 0 dot 0 dot 2 dot 2 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 8
+            echo "screendump /tmp/red2.ppm"
+            for k in r e s o l v e r spc l o c a l h o s t ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 4
+            for k in r e d ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 1
+            echo "screendump /tmp/red3.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          convert /tmp/red1.ppm ../capturas/red1.png
+          convert /tmp/red2.ppm ../capturas/red2.png
+          convert /tmp/red3.ppm ../capturas/red3.png
+
       - name: Guardar las capturas en el repositorio
         if: always() && github.ref == 'refs/heads/main'
         run: |
