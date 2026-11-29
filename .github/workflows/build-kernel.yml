@@ -62,6 +62,9 @@ jobs:
             sleep 12
             echo "screendump /tmp/arranque.ppm"
             sleep 1
+            # estas pruebas usan el explorador integrado en el kernel (el normal es un programa, probado más abajo)
+            for k in e x p l o r a d o r spc c l a s i c o ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 1
             for k in a y u d a ret; do echo "sendkey $k"; sleep 0.3; done
             sleep 2
             echo "screendump /tmp/ayuda.ppm"

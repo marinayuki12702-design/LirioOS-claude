@@ -656,7 +656,7 @@ static void cmd_matar(const char *arg)
 
 static const char *const known_cmds[] = {
     "ayuda", "help", "ls", "cd", "pwd", "cat", "echo", "limpiar", "clear", "about", "uname",
-    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "reiniciar", "reboot", "apagar", "halt",
+    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "explorador", "reiniciar", "reboot", "apagar", "halt",
 };
 #define KNOWN_COUNT (sizeof(known_cmds) / sizeof(known_cmds[0]))
 
@@ -723,6 +723,7 @@ static void run_command(const char *line)
         con_print("  programas       lista los programas incluidos en el sistema\n", ATTR_NORMAL);
         con_print("  ejecutar <prog> lanza un programa en segundo plano (incluido o .elf del disco)\n", ATTR_NORMAL);
         con_print("  ps, matar <pid> programas en marcha / detener uno\n", ATTR_NORMAL);
+        con_print("  explorador      elige qué explorador abre el dock (clasico / programa)\n", ATTR_NORMAL);
         con_print("  whoami, uname   quién eres y qué sistema es este\n", ATTR_NORMAL);
         con_print("  limpiar         borra la pantalla\n", ATTR_NORMAL);
         con_print("  reiniciar, apagar\n", ATTR_NORMAL);
@@ -784,6 +785,16 @@ static void run_command(const char *line)
         cmd_date();
     } else if (str_eq(cmd, "programas")) {
         cmd_programas();
+    } else if (str_eq(cmd, "explorador")) {
+        if (str_eq(arg, "clasico")) {
+            gui_launch = 0;
+            con_print("Explorador integrado en el kernel (modo clásico).\n", ATTR_NORMAL);
+        } else if (str_eq(arg, "programa") && paging_ok) {
+            gui_launch = launch_files;
+            con_print("Explorador como programa de usuario (modo normal).\n", ATTR_NORMAL);
+        } else {
+            con_print("uso: explorador clasico   (el del kernel)   |   explorador programa   (el normal)\n", ATTR_NORMAL);
+        }
     } else if (str_eq(cmd, "ps")) {
         proc_list();
     } else if (str_eq(cmd, "matar")) {
