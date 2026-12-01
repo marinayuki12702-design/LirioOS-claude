@@ -404,7 +404,7 @@ static void banner(void)
     con_print(" | |   | | '__| |/ _ \\  | | | \\___ \\ \n", ATTR_PROMPT);
     con_print(" | |___| | |  | | (_) | | |_| |___) |\n", ATTR_PROMPT);
     con_print(" |_____|_|_|  |_|\\___/   \\___/|____/ \n\n", ATTR_PROMPT);
-    con_print("LirioOS kernel 0.17 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
+    con_print("LirioOS kernel 0.18 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
 }
 
 /* Escribe 'v' como 8 cifras hexadecimales */
@@ -731,6 +731,45 @@ static void cmd_ping(const char *arg)
     }
     put_num(ok, ATTR_SOFT); con_print(" de 4 respuestas\n", ATTR_SOFT);
 }
+#define HTTP_MAX (64u * 1024u)
+
+/* http <equipo[:puerto]>[/ruta] */
+static void cmd_http(const char *arg)
+{
+    char host[80], path[120];
+    u32 ip, port = 80, hn = 0, pn = 0;
+    if (arg[0] == 0) { con_print("uso: http <equipo>[:puerto][/ruta]   (por ejemplo: http 10.0.2.2:8080/)\n", ATTR_NORMAL); return; }
+    if (!my_ip) { con_print("http: sin red (mira 'red')\n", ATTR_NORMAL); return; }
+    const char *p = arg;
+    while (*p && *p != '/' && *p != ':' && hn < sizeof(host) - 1) host[hn++] = *p++;
+    host[hn] = 0;
+    if (*p == ':') {
+        p++; port = 0;
+        while (*p >= '0' && *p <= '9') port = port * 10 + (u32)(*p++ - '0');
+        if (port == 0 || port > 65535) { con_print("http: puerto no válido\n", ATTR_NORMAL); return; }
+    }
+    if (*p != '/' && *p != 0) { con_print("http: dirección no válida\n", ATTR_NORMAL); return; }
+    path[pn++] = '/';
+    if (*p == '/') { p++; while (*p && pn < sizeof(path) - 1) path[pn++] = *p++; }
+    path[pn] = 0;
+    if (!net_resolve(host, &ip)) { con_print("http: no se encuentra ese equipo\n", ATTR_NORMAL); return; }
+    u8 *buf = (u8 *)kmalloc(HTTP_MAX);
+    if (!buf) { con_print("http: no hay memoria\n", ATTR_NORMAL); return; }
+    u32 len, code = http_get(ip, port, host, path, buf, HTTP_MAX, &len);
+    if (!code) con_print("http: no se pudo obtener la página\n", ATTR_NORMAL);
+    else {
+        con_print("HTTP ", ATTR_SOFT); put_num(code, ATTR_SOFT);
+        con_print(", ", ATTR_SOFT); put_num(len - http_body_off, ATTR_SOFT); con_print(" bytes\n", ATTR_SOFT);
+        u32 shown = 0;
+        for (u32 i = http_body_off; i < len && shown < 3000; i++, shown++) {
+            u8 c = buf[i];
+            if (c == '\n' || (c >= 32 && c < 127)) con_putc((char)c, ATTR_NORMAL);
+        }
+        if (len - http_body_off > shown) con_print("\n[...]", ATTR_SOFT);
+        con_putc('\n', ATTR_NORMAL);
+    }
+    kfree(buf);
+}
 
 static void cmd_matar(const char *arg)
 {
@@ -746,7 +785,7 @@ static void cmd_matar(const char *arg)
 
 static const char *const known_cmds[] = {
     "ayuda", "help", "ls", "cd", "pwd", "cat", "echo", "limpiar", "clear", "about", "uname",
-    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "red", "pci", "ping", "resolver", "dhcp", "explorador", "reiniciar", "reboot", "apagar", "halt",
+    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "red", "pci", "ping", "resolver", "dhcp", "http", "explorador", "reiniciar", "reboot", "apagar", "halt",
 };
 #define KNOWN_COUNT (sizeof(known_cmds) / sizeof(known_cmds[0]))
 
@@ -812,6 +851,7 @@ static void run_command(const char *line)
         con_print("  red, pci        estado de la red / dispositivos PCI\n", ATTR_NORMAL);
         con_print("  ping <equipo>   comprueba si un equipo responde (ip o nombre)\n", ATTR_NORMAL);
         con_print("  resolver <nom>  busca la dirección de un nombre (DNS)\n", ATTR_NORMAL);
+        con_print("  http <equipo>   descarga una página web (http://equipo[:puerto]/ruta)\n", ATTR_NORMAL);
         con_print("  dhcp            pide de nuevo una dirección de red\n", ATTR_NORMAL);
         con_print("  explorador      elige qué explorador abre el dock (clasico / programa)\n", ATTR_NORMAL);
         con_print("  whoami, uname, limpiar, reiniciar, apagar\n", ATTR_NORMAL);
@@ -891,6 +931,8 @@ static void run_command(const char *line)
         cmd_dhcp();
     } else if (str_eq(cmd, "resolver")) {
         cmd_resolver(arg);
+    } else if (str_eq(cmd, "http")) {
+        cmd_http(arg);
     } else if (str_eq(cmd, "ping")) {
         cmd_ping(arg);
     } else if (str_eq(cmd, "ps")) {
@@ -919,11 +961,11 @@ static void run_command(const char *line)
     } else if (str_eq(cmd, "whoami")) {
         con_print("lirio\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "uname")) {
-        con_print("LirioOS 0.17 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
+        con_print("LirioOS 0.18 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "clear") || str_eq(cmd, "limpiar")) {
         con_clear();
     } else if (str_eq(cmd, "about")) {
-        con_print("LirioOS 0.17 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
+        con_print("LirioOS 0.18 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "reboot") || str_eq(cmd, "reiniciar")) {
         outb(0x64, 0xFE);
     } else if (str_eq(cmd, "halt") || str_eq(cmd, "apagar")) {

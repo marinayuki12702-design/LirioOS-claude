@@ -336,6 +336,158 @@ static volatile int icmp_got;
 static u16 icmp_wait_id, icmp_wait_seq;
 static u8 icmp_tmp[1500];
 
+/* ---------- TCP: un cliente, una conexión a la vez ----------
+ * Envío por tramos con espera de confirmación (y reenvío); recepción solo en orden (lo que llega fuera
+ * de orden se descarta y la otra parte lo reenvía). Basta para HTTP sencillo. */
+
+#define TRX_SIZE 16384
+enum { TCP_CLOSED, TCP_SYN, TCP_EST, TCP_FIN };
+
+static struct {
+    u8 state; u8 peer_fin, fin_acked, reset;
+    u32 rip; u16 lport, rport;
+    u32 snd_una, snd_nxt, rcv_nxt;
+} tcp;
+static u8 trx[TRX_SIZE];
+static u32 trx_head, trx_n;
+static u16 tcp_next_port = 50000;
+
+static u16 tcp_csum(u32 src, u32 dst, const u8 *seg, u32 n)
+{
+    u32 s = (src >> 16) + (src & 0xFFFF) + (dst >> 16) + (dst & 0xFFFF) + 6 + n;
+    const u8 *p = seg;
+    u32 k = n;
+    for (; k > 1; k -= 2, p += 2) s += be16(p);
+    if (k) s += (u32)p[0] << 8;
+    while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
+    return (u16)~s;
+}
+
+static u8 tcpbuf[1480];
+
+static int tcp_emit(u32 seq, u32 flags, const u8 *data, u32 n, int with_mss)
+{
+    u32 hl = with_mss ? 24 : 20;
+    if (hl + n > sizeof(tcpbuf)) return 0;
+    pu16(tcpbuf, tcp.lport); pu16(tcpbuf + 2, tcp.rport);
+    pu32(tcpbuf + 4, seq); pu32(tcpbuf + 8, flags & 0x10 ? tcp.rcv_nxt : 0);
+    tcpbuf[12] = (u8)((hl / 4) << 4); tcpbuf[13] = (u8)flags;
+    pu16(tcpbuf + 14, TRX_SIZE - trx_n);
+    pu16(tcpbuf + 16, 0); pu16(tcpbuf + 18, 0);
+    if (with_mss) { tcpbuf[20] = 2; tcpbuf[21] = 4; pu16(tcpbuf + 22, 1460); }
+    net_copy(tcpbuf + hl, data, n);
+    pu16(tcpbuf + 16, tcp_csum(my_ip, tcp.rip, tcpbuf, hl + n));
+    return ip_send(tcp.rip, 6, tcpbuf, hl + n);
+}
+
+static void tcp_ack(void) { tcp_emit(tcp.snd_nxt, 0x10, 0, 0, 0); }
+
+static void tcp_rx(u32 src, const u8 *pl, u32 pn)
+{
+    if (pn < 20 || tcp.state == TCP_CLOSED) return;
+    if (src != tcp.rip || be16(pl) != tcp.rport || be16(pl + 2) != tcp.lport) return;
+    if (tcp_csum(src, my_ip, pl, pn) != 0) return;
+    u32 seq = be32(pl + 4), ack = be32(pl + 8), off = (u32)(pl[12] >> 4) * 4, fl = pl[13];
+    if (off < 20 || off > pn) return;
+    u32 dlen = pn - off;
+
+    if (fl & 4) { tcp.reset = 1; tcp.state = TCP_CLOSED; return; }
+    if (tcp.state == TCP_SYN) {
+        if ((fl & 0x12) == 0x12 && ack == tcp.snd_nxt) {
+            tcp.rcv_nxt = seq + 1; tcp.snd_una = ack; tcp.state = TCP_EST;
+            tcp_ack();
+        }
+        return;
+    }
+    if (fl & 0x10) {
+        if ((s32)(ack - tcp.snd_una) > 0 && (s32)(ack - tcp.snd_nxt) <= 0) tcp.snd_una = ack;
+        if (tcp.state == TCP_FIN && tcp.snd_una == tcp.snd_nxt) tcp.fin_acked = 1;
+    }
+    if (dlen) {
+        if (seq == tcp.rcv_nxt) {
+            u32 n = TRX_SIZE - trx_n;
+            if (n > dlen) n = dlen;
+            for (u32 i = 0; i < n; i++) trx[(trx_head + trx_n + i) % TRX_SIZE] = pl[off + i];
+            trx_n += n;
+            tcp.rcv_nxt += n;
+        }
+        tcp_ack();
+    }
+    if (fl & 1) {
+        if (!tcp.peer_fin && seq + dlen == tcp.rcv_nxt) { tcp.peer_fin = 1; tcp.rcv_nxt++; tcp_ack(); }
+        else if (tcp.peer_fin) tcp_ack();
+    }
+}
+
+static int tcp_connect(u32 ip, u32 port)
+{
+    if (!my_ip) return 0;
+    net_zero(&tcp, sizeof(tcp));
+    trx_head = trx_n = 0;
+    tcp.rip = ip; tcp.rport = (u16)port;
+    tcp.lport = tcp_next_port++;
+    if (tcp_next_port > 60000) tcp_next_port = 50000;
+    u32 iss = ticks * 7919u + 0x1000;
+    tcp.snd_una = iss; tcp.snd_nxt = iss + 1;
+    tcp.state = TCP_SYN;
+    for (u32 tries = 0; tries < 4 && tcp.state == TCP_SYN; tries++) {
+        tcp_emit(iss, 0x02, 0, 0, 1);
+        u32 deadline = ticks + 100;
+        while (tcp.state == TCP_SYN && !net_late(deadline)) { net_poll(); if (tcp.state == TCP_SYN) net_spin(); }
+    }
+    if (tcp.state == TCP_EST) return 1;
+    tcp.state = TCP_CLOSED;
+    return 0;
+}
+
+static int tcp_write(const u8 *d, u32 n)
+{
+    for (u32 off = 0; off < n;) {
+        u32 chunk = n - off > 1000 ? 1000 : n - off;
+        u32 seq = tcp.snd_nxt;
+        tcp.snd_nxt += chunk;
+        for (u32 tries = 0; tries < 6 && tcp.snd_una != tcp.snd_nxt; tries++) {
+            if (tcp.state != TCP_EST) return 0;
+            tcp_emit(seq, 0x18, d + off, chunk, 0);
+            u32 deadline = ticks + 60;
+            while (tcp.snd_una != tcp.snd_nxt && tcp.state == TCP_EST && !net_late(deadline)) { net_poll(); net_spin(); }
+        }
+        if (tcp.snd_una != tcp.snd_nxt) return 0;
+        off += chunk;
+    }
+    return 1;
+}
+
+/* Lee datos: >0 bytes leídos, 0 la otra parte ha cerrado, -1 se acabó el tiempo o la conexión se cayó */
+static int tcp_read(u8 *buf, u32 max, u32 timeout)
+{
+    u32 deadline = ticks + timeout;
+    while (!trx_n && !tcp.peer_fin && tcp.state != TCP_CLOSED) {
+        if (net_late(deadline)) return -1;
+        net_poll();
+        if (!trx_n && !tcp.peer_fin) net_spin();
+    }
+    if (!trx_n) return tcp.peer_fin ? 0 : -1;
+    u32 before = trx_n, n = before < max ? before : max;
+    for (u32 i = 0; i < n; i++) buf[i] = trx[(trx_head + i) % TRX_SIZE];
+    trx_head = (trx_head + n) % TRX_SIZE;
+    trx_n -= n;
+    if (TRX_SIZE - before < 3000 && tcp.state == TCP_EST) tcp_ack();       /* aviso de que hay hueco otra vez */
+    return (int)n;
+}
+
+static void tcp_close(void)
+{
+    if (tcp.state == TCP_EST) {
+        tcp_emit(tcp.snd_nxt, 0x11, 0, 0, 0);
+        tcp.snd_nxt++;
+        tcp.state = TCP_FIN;
+        u32 deadline = ticks + 100;
+        while (!tcp.fin_acked && !net_late(deadline) && tcp.state == TCP_FIN) { net_poll(); net_spin(); }
+    }
+    tcp.state = TCP_CLOSED;
+}
+
 /* ---------- Recepción ---------- */
 
 static void net_rx_ip(const u8 *f, u32 len)
@@ -359,6 +511,8 @@ static void net_rx_ip(const u8 *f, u32 len)
         } else if (pl[0] == 0 && be16(pl + 4) == icmp_wait_id && be16(pl + 6) == icmp_wait_seq) {
             icmp_got = 1;
         }
+    } else if (proto == 6 && my_ip) {
+        tcp_rx(src, pl, pn);
     } else if (proto == 17 && pn >= 8) {
         u32 dport = be16(pl + 2), ulen = be16(pl + 4);
         if (ulen < 8 || ulen > pn) return;
@@ -602,6 +756,41 @@ static int net_dhcp(void)
     }
     udp_wait_port = 0;
     return 0;
+}
+
+/* ---------- HTTP ---------- */
+
+static u32 http_body_off;
+
+/* Pide http://host:port/path. Deja la respuesta entera (cabeceras y cuerpo) en 'out'. Devuelve el código (200...) o 0. */
+static u32 http_get(u32 ip, u32 port, const char *host, const char *path, u8 *out, u32 max, u32 *outlen)
+{
+    static char req[400];
+    u32 n = 0;
+    const char *parts[5] = { "GET ", path, " HTTP/1.0\r\nHost: ", host, "\r\nUser-Agent: LirioOS\r\nConnection: close\r\n\r\n" };
+    for (u32 i = 0; i < 5; i++)
+        for (const char *p = parts[i]; *p; p++) {
+            if (n >= sizeof(req) - 1) return 0;
+            req[n++] = *p;
+        }
+    *outlen = 0; http_body_off = 0;
+    if (!tcp_connect(ip, port)) return 0;
+    if (!tcp_write((const u8 *)req, n)) { tcp_close(); return 0; }
+    u32 got = 0;
+    for (;;) {
+        if (got >= max) break;
+        int r = tcp_read(out + got, max - got, 500);
+        if (r <= 0) break;
+        got += (u32)r;
+    }
+    tcp_close();
+    *outlen = got;
+    if (got < 12 || out[0] != 'H' || out[1] != 'T' || out[2] != 'T' || out[3] != 'P' || out[8] != ' ') return 0;
+    u32 code = 0;
+    for (u32 i = 9; i < 12; i++) { if (out[i] < '0' || out[i] > '9') return 0; code = code * 10 + (u32)(out[i] - '0'); }
+    for (u32 i = 0; i + 3 < got; i++)
+        if (out[i] == '\r' && out[i + 1] == '\n' && out[i + 2] == '\r' && out[i + 3] == '\n') { http_body_off = i + 4; break; }
+    return code;
 }
 
 /* Busca la tarjeta y pide una dirección. 0 = no hay tarjeta; 1 = tarjeta sin dirección; 2 = con dirección. */

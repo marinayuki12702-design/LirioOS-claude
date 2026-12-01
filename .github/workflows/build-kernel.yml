@@ -380,6 +380,29 @@ jobs:
           convert /tmp/red2.ppm ../capturas/red2.png
           convert /tmp/red3.ppm ../capturas/red3.png
 
+      - name: Probar TCP y HTTP (descargar una página de un servidor local)
+        working-directory: kernel
+        run: |
+          mkdir -p /tmp/web
+          printf 'Hola desde la web de prueba de LirioOS.\nLinea dos: TCP funciona.\n' > /tmp/web/index.html
+          (cd /tmp/web && nohup python3 -m http.server 8080 --bind 0.0.0.0 >/tmp/web.log 2>&1 &)
+          sleep 2
+          (
+            sleep 12
+            for k in h t t p spc 1 0 dot 0 dot 2 dot 2 shift-dot 8 0 8 0 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 6
+            echo "screendump /tmp/http1.ppm"
+            for k in h t t p spc 1 0 dot 0 dot 2 dot 2 shift-dot 8 0 8 0 shift-7 n o ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 6
+            echo "screendump /tmp/http2.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          cat /tmp/web.log
+          grep -q 'GET / HTTP/1.0" 200' /tmp/web.log
+          grep -q 'GET /no HTTP/1.0" 404' /tmp/web.log
+          convert /tmp/http1.ppm ../capturas/http1.png
+          convert /tmp/http2.ppm ../capturas/http2.png
+
       - name: Guardar las capturas en el repositorio
         if: always() && github.ref == 'refs/heads/main'
         run: |
