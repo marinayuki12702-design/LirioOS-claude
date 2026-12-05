@@ -764,18 +764,34 @@ static int net_dhcp(void)
     return 0;
 }
 
+/* ---------- TLS sobre TCP ---------- */
+
+#ifdef LIRIO_HOST
+#define TLS_HEAVY_BEGIN
+#define TLS_HEAVY_END
+#else
+#define TLS_HEAVY_BEGIN u32 irq_saved_ = net_irq_save();
+#define TLS_HEAVY_END   net_irq_restore(irq_saved_);
+static u32 net_irq_save(void) { u32 f; __asm__ volatile ("pushf; pop %0; sti" : "=r"(f) : : "memory"); return f; }
+static void net_irq_restore(u32 f) { if (!(f & 0x200)) __asm__ volatile ("cli" : : : "memory"); }
+#endif
+#include "tls.h"
+
+static int tcp_tx_hook(const u8 *d, u32 n) { return tcp_write(d, n); }
+static int tcp_rx_hook(u8 *b, u32 max, u32 timeout) { return tcp_read(b, max, timeout); }
+
 /* ---------- Direcciones web ---------- */
 
 #define HTTP_MAX (64u * 1024u)
 
-/* "[http://]equipo[:puerto][/ruta]" -> equipo, puerto, ruta. 0 = bien, 1 = no válida, 2 = https (no disponible) */
-static int net_split_url(const char *u, char *host, u32 hmax, u32 *port, char *path, u32 pmax)
+/* "[http://|https://]equipo[:puerto][/ruta]" -> equipo, puerto, ruta, cifrado. 0 = bien, 1 = no válida */
+static int net_split_url(const char *u, char *host, u32 hmax, u32 *port, char *path, u32 pmax, int *tls)
 {
     u32 hn = 0, pn = 0;
-    *port = 80;
+    *port = 80; *tls = 0;
     if (u[0] == 'h' && u[1] == 't' && u[2] == 't' && u[3] == 'p') {
-        if (u[4] == 's' && u[5] == ':' && u[6] == '/' && u[7] == '/') return 2;
-        if (u[4] == ':' && u[5] == '/' && u[6] == '/') u += 7;
+        if (u[4] == 's' && u[5] == ':' && u[6] == '/' && u[7] == '/') { u += 8; *tls = 1; *port = 443; }
+        else if (u[4] == ':' && u[5] == '/' && u[6] == '/') u += 7;
     }
     while (*u && *u != '/' && *u != ':' && *u != '?' && *u != '#') {
         if (hn + 1 >= hmax) return 1;
@@ -806,7 +822,9 @@ static int net_split_url(const char *u, char *host, u32 hmax, u32 *port, char *p
 static u32 http_body_off;
 
 /* Pide http://host:port/path. Deja la respuesta entera (cabeceras y cuerpo) en 'out'. Devuelve el código (200...) o 0. */
-static u32 http_get(u32 ip, u32 port, const char *host, const char *path, u8 *out, u32 max, u32 *outlen)
+static u32 http_fail;                               /* por qué falló la última descarga: 1 conexión, 2 cifrado */
+
+static u32 http_get(u32 ip, u32 port, const char *host, const char *path, u8 *out, u32 max, u32 *outlen, int use_tls)
 {
     static char req[400];
     u32 n = 0;
@@ -816,16 +834,21 @@ static u32 http_get(u32 ip, u32 port, const char *host, const char *path, u8 *ou
             if (n >= sizeof(req) - 1) return 0;
             req[n++] = *p;
         }
-    *outlen = 0; http_body_off = 0;
+    *outlen = 0; http_body_off = 0; http_fail = 1;
     if (!tcp_connect(ip, port)) return 0;
-    if (!tcp_write((const u8 *)req, n)) { tcp_close(); return 0; }
+    if (use_tls) {
+        tls_tx = tcp_tx_hook; tls_rx = tcp_rx_hook;
+        if (!tls_connect(host)) { http_fail = 2; tcp_close(); return 0; }
+    }
+    if (use_tls ? !tls_write((const u8 *)req, n) : !tcp_write((const u8 *)req, n)) { if (use_tls) tls_close(); tcp_close(); return 0; }
     u32 got = 0;
     for (;;) {
         if (got >= max) break;
-        int r = tcp_read(out + got, max - got, 500);
+        int r = use_tls ? tls_read(out + got, max - got, 500) : tcp_read(out + got, max - got, 500);
         if (r <= 0) break;
         got += (u32)r;
     }
+    if (use_tls) tls_close();
     tcp_close();
     *outlen = got;
     if (got < 12 || out[0] != 'H' || out[1] != 'T' || out[2] != 'T' || out[3] != 'P' || out[8] != ' ') return 0;
@@ -856,21 +879,22 @@ static void net_leave(void) { net_busy = 0; }
 static u8 sys_http_buf[HTTP_MAX];
 
 /* Devuelve los bytes de respuesta (cabeceras y cuerpo) en buf, o un número negativo:
- * -1 argumentos, -2 red ocupada, -3 sin red, -4 dirección no válida, -5 https, -6 no se encuentra, -7 fallo */
+ * -1 argumentos, -2 red ocupada, -3 sin red, -4 dirección no válida, -6 no se encuentra, -7 fallo de conexión, -8 fallo del cifrado (TLS) */
 static void sys_http(struct exc_frame *f)
 {
     char url[240], host[100], path[160];
     u32 port, ip, len = 0;
     if (!user_cstr(f->ebx, url, sizeof(url)) || f->edx == 0 || !user_range_ok(f->ecx, f->edx) || !user_range_ok(f->esi, 8)) { f->eax = (u32)-1; return; }
     if (!nic_send_fn || !my_ip) { f->eax = (u32)-3; return; }
-    int e = net_split_url(url, host, sizeof(host), &port, path, sizeof(path));
-    if (e) { f->eax = (u32)(e == 2 ? -5 : -4); return; }
+    int tls;
+    int e = net_split_url(url, host, sizeof(host), &port, path, sizeof(path), &tls);
+    if (e) { f->eax = (u32)-4; return; }
     if (!net_enter(cur_t)) { f->eax = (u32)-2; return; }
     u32 code = 0;
     if (!net_resolve(host, &ip)) f->eax = (u32)-6;
     else {
-        code = http_get(ip, port, host, path, sys_http_buf, HTTP_MAX, &len);
-        if (!code) f->eax = (u32)-7;
+        code = http_get(ip, port, host, path, sys_http_buf, HTTP_MAX, &len, tls);
+        if (!code) f->eax = (u32)(http_fail == 2 ? -8 : -7);
     }
     net_leave();
     if (!code) return;

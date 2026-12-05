@@ -343,6 +343,7 @@ static void page_html(const char *html)
 static void split_url(const char *u, char *base, char *path)       /* "host[:p]/a/b" -> "host[:p]", "/a/b" */
 {
     int i = 0;
+    if (starts(u, "https://")) { for (; i < 8; i++) base[i] = u[i]; }
     while (u[i] && u[i] != '/' && i < 99) { base[i] = u[i]; i++; }
     base[i] = 0;
     scopy(path, u[i] ? u + i : "/", 160);
@@ -358,7 +359,10 @@ static void resolve(const char *href, char *out)                    /* enlace ->
     split_url(url, base, path);
     char tmp[200];
     u32 n = 0;
-    if (href[0] == '/' && href[1] == '/') { scopy(out, href + 2, 200); return; }
+    if (href[0] == '/' && href[1] == '/') {                          /* //equipo/ruta: mismo esquema que la página */
+        if (starts(url, "https://")) { scopy(out, "https:", 200); scopy(out + 6, href, 194); } else scopy(out, href + 2, 200);
+        return;
+    }
     for (u32 i = 0; base[i]; i++) tmp[n++] = base[i];
     if (href[0] == '/') { for (u32 i = 0; href[i] && n < 198; i++) tmp[n++] = href[i]; }
     else {                                                           /* relativa: carpeta de la página actual */
@@ -370,12 +374,14 @@ static void resolve(const char *href, char *out)                    /* enlace ->
     tmp[n] = 0;
     /* quita "./" y "dir/../" */
     char res[200]; u32 o = 0, i = 0;
+    if (starts(tmp, "https://")) { for (; i < 8; i++) res[o++] = tmp[i]; }
     while (tmp[i] && tmp[i] != '/') res[o++] = tmp[i++];
+    u32 floor_ = o;                                                  /* no se sube por encima del equipo */
     while (tmp[i]) {
         if (tmp[i] == '/' && tmp[i + 1] == '.' && tmp[i + 2] == '/') { i += 2; continue; }
         if (tmp[i] == '/' && tmp[i + 1] == '.' && tmp[i + 2] == '.' && (tmp[i + 3] == '/' || tmp[i + 3] == 0)) {
-            while (o > 0 && res[o - 1] != '/') o--;
-            if (o > 0) o--;
+            while (o > floor_ && res[o - 1] != '/') o--;
+            if (o > floor_) o--;
             i += 3;
             if (!tmp[i]) res[o++] = '/';
             continue;
@@ -389,12 +395,14 @@ static void resolve(const char *href, char *out)                    /* enlace ->
 /* ---- descarga ---- */
 static const char *inicio =
     "<h1>Navegador de LirioOS</h1>"
-    "<p>Escribe una dirección arriba y pulsa Enter. De momento solo funciona <b>http://</b> (sin cifrado): "
-    "las páginas que obligan a https no se pueden abrir todavía.</p>"
+    "<p>Escribe una dirección arriba y pulsa Enter. Funcionan <b>http://</b> y <b>https://</b>. "
+    "Con https la conexión va cifrada, pero <b>todavía no se comprueba</b> que el certificado del servidor sea el verdadero: "
+    "no metas contraseñas ni datos importantes.</p>"
     "<h2>Para probar</h2>"
     "<ul><li>En QEMU, un servidor en tu equipo es <a href=\"10.0.2.2:8080/\">10.0.2.2:8080</a>.</li>"
     "<li>Escribe una dirección con puerto así: equipo:puerto/ruta</li>"
-    "<li>Flechas arriba y abajo para desplazarte; clic en los enlaces.</li></ul>"
+    "<li>Flechas arriba y abajo para desplazarte; clic en los enlaces.</li>"
+    "<li>Una página con https: <a href=\"https://example.com/\">example.com</a>.</li></ul>"
     "<hr><p>Esta página está dentro del navegador.</p>";
 
 static void set_status(const char *s) { scopy(status, s, sizeof(status)); }
@@ -437,9 +445,8 @@ static void fetch(const char *target, int redirects)
 {
     u32 info[2] = { 0, 0 };
     char full_url[260];
-    u32 n = 7;
-    const char *pre = "http://";
-    for (u32 i = 0; i < 7; i++) full_url[i] = pre[i];
+    u32 n = 0;
+    if (!starts(target, "https://") && !starts(target, "http://")) { const char *pre = "http://"; for (; n < 7; n++) full_url[n] = pre[n]; }
     for (u32 i = 0; target[i] && n < 258; i++) full_url[n++] = target[i];
     full_url[n] = 0;
     set_status("Cargando...");
@@ -451,8 +458,8 @@ static void fetch(const char *target, int redirects)
         const char *m = r == -2 ? "La red está ocupada con otro programa. Inténtalo de nuevo." :
                         r == -3 ? "No hay conexión de red." :
                         r == -4 ? "La dirección no es válida." :
-                        r == -5 ? "Las páginas https todavía no se pueden abrir (falta el cifrado)." :
                         r == -6 ? "No se encuentra ese equipo (DNS)." :
+                        r == -8 ? "No se pudo establecer la conexión cifrada (TLS). Puede que el servidor no admita los cifrados que conoce LirioOS (TLS 1.2 con AES-GCM)." :
                                   "El servidor no responde o la conexión falló.";
         show_error(m);
         return;
@@ -465,8 +472,7 @@ static void fetch(const char *target, int redirects)
         if (find_header("location", loc, sizeof(loc))) {
             scopy(url, target, sizeof(url));
             resolve(loc, dest);
-            if (dest[0] && !starts(dest, "https://")) { scopy(url, dest, sizeof(url)); fetch(dest, redirects + 1); return; }
-            if (starts(dest, "https://")) { show_error("La página redirige a https, que todavía no está disponible."); return; }
+            if (dest[0]) { scopy(url, dest, sizeof(url)); fetch(dest, redirects + 1); return; }
         }
     }
     scopy(url, target, sizeof(url));
@@ -485,12 +491,14 @@ static void fetch(const char *target, int redirects)
     char st[80];
     u32 q = 0;
     const char *ok = code == 200 ? "Listo" : "Respuesta";
+    int cifrado = starts(target, "https://");
     for (u32 i = 0; ok[i]; i++) st[q++] = ok[i];
     st[q++] = ' '; st[q++] = '(';
     char dg[12]; int dn = 0; u32 cc = code;
     do { dg[dn++] = (char)('0' + cc % 10); cc /= 10; } while (cc);
     while (dn) st[q++] = dg[--dn];
     st[q++] = ')';
+    if (cifrado) { const char *t3 = " - cifrado, sin verificar el certificado"; for (u32 i = 0; t3[i]; i++) st[q++] = t3[i]; }
     if (full) { const char *t2 = " - página recortada"; for (u32 i = 0; t2[i]; i++) st[q++] = t2[i]; }
     st[q] = 0;
     set_status(st);
@@ -580,7 +588,6 @@ static void load(const char *target, int push)
     else if (push && url[0]) { for (int i = 1; i < 16; i++) scopy(hist[i - 1], hist[i], 200); scopy(hist[15], url, 200); }
     scopy(addr, target, sizeof(addr));
     alen = (int)largo(addr);
-    if (starts(target, "https://")) { show_error("Las páginas https todavía no se pueden abrir (falta el cifrado)."); scopy(url, target, sizeof(url)); return; }
     fetch(target, 0);
     scopy(addr, url, sizeof(addr));
     alen = (int)largo(addr);

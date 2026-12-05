@@ -113,7 +113,7 @@ Primera etapa de la red, todo escrito desde cero en `net.h`:
 - Comandos: `red` (estado), `pci`, `dhcp`, `ping <ip o nombre>`, `resolver <nombre>`, `http`.
 
 En VirtualBox: Configuración, Red, Adaptador 1, NAT, y en Avanzadas el tipo **Intel PRO/1000 MT Desktop**. Con otra tarjeta, `red` dice que no hay ninguna compatible.
-Encima de esto está el navegador (0.19). Pendiente: HTTPS (TLS).
+Encima de esto está el navegador (0.19). HTTPS: ver más abajo.
 
 ## Navegador (0.19)
 
@@ -124,7 +124,17 @@ El icono del globo del dock abre el **Navegador**, un programa de usuario con su
 - Sigue redirecciones (301/302/303/307/308), resuelve enlaces relativos y muestra errores en la propia página.
 - Desplazamiento con flechas arriba/abajo o con la barra de la derecha.
 - Descarga con la llamada **18 `red_http(url, buf, max, &[estado, inicio_cuerpo])`**: espera sin congelar el escritorio (el proceso se duerme mientras llegan los paquetes). Solo hay una operación de red a la vez; si otra la usa, devuelve "ocupada".
-- Solo `http://`. Para `https://` falta la criptografía (TLS), que es el siguiente gran paso.
+- Funciona con `http://` y `https://` (ver más abajo).
+
+## HTTPS (0.20)
+
+`crypto.h` y `tls.h`, escritos desde cero, dan **TLS 1.2** como cliente: intercambio de claves ECDHE con la curva X25519 y cifrado AES-128-GCM (`TLS_ECDHE_RSA/ECDSA_WITH_AES_128_GCM_SHA256`). SHA-256, HMAC, AES, GCM y X25519 están comprobados contra Python (`cryptography`) y el vector oficial de la RFC 7748, y el cliente completo contra servidores `openssl s_server` con certificados RSA y EC (300 KB descargados).
+`http https://equipo/ruta` y el navegador ya abren páginas https.
+
+**Límites importantes (en serio):**
+- **No se verifica el certificado del servidor.** La conexión va cifrada y protegida contra manipulación, pero alguien que se haga pasar por el servidor no sería detectado. Hacen falta cadenas de certificados X.509, RSA/ECDSA y un almacén de certificados raíz. No metas contraseñas.
+- Solo TLS 1.2 (no 1.3). Muchas webs aceptan 1.2, pero algunas solo hablan 1.3.
+- Solo estos cifrados; el generador de números aleatorios es flojo (contador de ciclos y reloj).
 
 ## Compilar y probar
 

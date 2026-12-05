@@ -438,6 +438,29 @@ jobs:
           convert /tmp/nav1.ppm ../capturas/nav1.png
           convert /tmp/nav2.ppm ../capturas/nav2.png
 
+      - name: Probar HTTPS (TLS 1.2 contra un servidor openssl local)
+        working-directory: kernel
+        run: |
+          mkdir -p /tmp/web3
+          printf '<html><head><title>Seguro</title></head><body><h1>Conexion cifrada</h1><p>Esta pagina ha llegado por <b>TLS 1.2</b> con ECDHE y AES-GCM.</p></body></html>' > /tmp/web3/index.html
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/web3/k.pem -out /tmp/web3/c.pem -days 2 -subj /CN=localhost 2>/dev/null
+          (cd /tmp/web3 && nohup openssl s_server -accept 8443 -cert c.pem -key k.pem -tls1_2 -WWW >/tmp/web3.log 2>&1 &)
+          sleep 2
+          (
+            sleep 12
+            for k in h t t p spc h t t p s shift-dot shift-7 shift-7 1 0 dot 0 dot 2 dot 2 shift-dot 8 4 4 3 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 25
+            echo "screendump /tmp/tls1.ppm"
+            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 5
+            for k in h t t p s shift-dot shift-7 shift-7 1 0 dot 0 dot 2 dot 2 shift-dot 8 4 4 3 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 25
+            echo "screendump /tmp/tls2.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          convert /tmp/tls1.ppm ../capturas/tls1.png
+          convert /tmp/tls2.ppm ../capturas/tls2.png
+
       - name: Guardar las capturas en el repositorio
         if: always() && github.ref == 'refs/heads/main'
         run: |
