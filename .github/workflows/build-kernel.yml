@@ -444,7 +444,7 @@ jobs:
           mkdir -p /tmp/web3
           printf '<html><head><title>Seguro</title></head><body><h1>Conexion cifrada</h1><p>Esta pagina ha llegado por <b>TLS 1.2</b> con ECDHE y AES-GCM.</p></body></html>' > /tmp/web3/index.html
           openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/web3/k.pem -out /tmp/web3/c.pem -days 2 -subj /CN=localhost 2>/dev/null
-          (cd /tmp/web3 && nohup openssl s_server -accept 8443 -cert c.pem -key k.pem -tls1_2 -WWW >/tmp/web3.log 2>&1 &)
+          (cd /tmp/web3 && nohup openssl s_server -accept 8443 -cert c.pem -key k.pem -tls1_2 -www >/tmp/web3.log 2>&1 &)
           sleep 2
           (
             sleep 12
