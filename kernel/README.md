@@ -113,7 +113,18 @@ Primera etapa de la red, todo escrito desde cero en `net.h`:
 - Comandos: `red` (estado), `pci`, `dhcp`, `ping <ip o nombre>`, `resolver <nombre>`, `http`.
 
 En VirtualBox: Configuración, Red, Adaptador 1, NAT, y en Avanzadas el tipo **Intel PRO/1000 MT Desktop**. Con otra tarjeta, `red` dice que no hay ninguna compatible.
-Siguiente: pintar páginas HTML en una ventana (el navegador), y más adelante HTTPS.
+Encima de esto está el navegador (0.19). Pendiente: HTTPS (TLS).
+
+## Navegador (0.19)
+
+El icono del globo del dock abre el **Navegador**, un programa de usuario con su propia ventana (`user/navegador.c`):
+
+- Barra de dirección (escribe y Enter), botones Atrás e Inicio, barra de estado que enseña el destino del enlace bajo el ratón.
+- Pinta HTML sencillo: títulos, párrafos, listas, enlaces (clic), negritas, preformateado, líneas, entidades (`&amp;`, `&eacute;`, `&#241;`...) y el título de la página. Ignora `script`, `style` y comentarios. Sin imágenes ni estilos.
+- Sigue redirecciones (301/302/303/307/308), resuelve enlaces relativos y muestra errores en la propia página.
+- Desplazamiento con flechas arriba/abajo o con la barra de la derecha.
+- Descarga con la llamada **18 `red_http(url, buf, max, &[estado, inicio_cuerpo])`**: espera sin congelar el escritorio (el proceso se duerme mientras llegan los paquetes). Solo hay una operación de red a la vez; si otra la usa, devuelve "ocupada".
+- Solo `http://`. Para `https://` falta la criptografía (TLS), que es el siguiente gran paso.
 
 ## Compilar y probar
 

@@ -193,8 +193,14 @@ static void net_spin(void)
 #ifdef LIRIO_HOST
     ticks++;
 #else
-    gui_tick();
-    sched_idle();
+    if (cur_t) {                                    /* dentro de una llamada de un programa: se duerme un tic */
+        proc_cur->wake = ticks + 1;
+        proc_cur->state = T_SLEEP;
+        schedule();
+    } else {
+        gui_tick();
+        sched_idle();
+    }
 #endif
 }
 
@@ -758,6 +764,43 @@ static int net_dhcp(void)
     return 0;
 }
 
+/* ---------- Direcciones web ---------- */
+
+#define HTTP_MAX (64u * 1024u)
+
+/* "[http://]equipo[:puerto][/ruta]" -> equipo, puerto, ruta. 0 = bien, 1 = no válida, 2 = https (no disponible) */
+static int net_split_url(const char *u, char *host, u32 hmax, u32 *port, char *path, u32 pmax)
+{
+    u32 hn = 0, pn = 0;
+    *port = 80;
+    if (u[0] == 'h' && u[1] == 't' && u[2] == 't' && u[3] == 'p') {
+        if (u[4] == 's' && u[5] == ':' && u[6] == '/' && u[7] == '/') return 2;
+        if (u[4] == ':' && u[5] == '/' && u[6] == '/') u += 7;
+    }
+    while (*u && *u != '/' && *u != ':' && *u != '?' && *u != '#') {
+        if (hn + 1 >= hmax) return 1;
+        host[hn++] = *u++;
+    }
+    host[hn] = 0;
+    if (hn == 0) return 1;
+    if (*u == ':') {
+        u++; *port = 0;
+        if (*u < '0' || *u > '9') return 1;
+        while (*u >= '0' && *u <= '9') { *port = *port * 10 + (u32)(*u++ - '0'); if (*port > 65535) return 1; }
+        if (*port == 0) return 1;
+    }
+    if (*u != '/' && *u != 0 && *u != '?') return 1;
+    if (pmax < 2) return 1;
+    path[pn++] = '/';
+    if (*u == '/') u++;
+    while (*u && *u != '#') {
+        if (pn + 1 >= pmax) return 1;
+        path[pn++] = *u++;
+    }
+    path[pn] = 0;
+    return 0;
+}
+
 /* ---------- HTTP ---------- */
 
 static u32 http_body_off;
@@ -792,6 +835,52 @@ static u32 http_get(u32 ip, u32 port, const char *host, const char *path, u8 *ou
         if (out[i] == '\r' && out[i + 1] == '\n' && out[i + 2] == '\r' && out[i + 3] == '\n') { http_body_off = i + 4; break; }
     return code;
 }
+
+/* ---------- Llamada al sistema 18: red_http(url, buf, max, &[estado, inicio_cuerpo]) ---------- */
+
+static u32 net_busy;                                /* quién usa la red: índice de proceso + 1 (0 = nadie) */
+
+/* Reserva la red para un mandato largo (ping, http...). 0 si la usa otro programa. */
+static int net_enter(u32 who)
+{
+#ifndef LIRIO_HOST
+    if (net_busy && tasks[net_busy - 1].state != T_READY && tasks[net_busy - 1].state != T_SLEEP) net_busy = 0;
+#endif
+    if (net_busy) return 0;
+    net_busy = who + 1;
+    return 1;
+}
+static void net_leave(void) { net_busy = 0; }
+
+#ifndef LIRIO_HOST
+static u8 sys_http_buf[HTTP_MAX];
+
+/* Devuelve los bytes de respuesta (cabeceras y cuerpo) en buf, o un número negativo:
+ * -1 argumentos, -2 red ocupada, -3 sin red, -4 dirección no válida, -5 https, -6 no se encuentra, -7 fallo */
+static void sys_http(struct exc_frame *f)
+{
+    char url[240], host[100], path[160];
+    u32 port, ip, len = 0;
+    if (!user_cstr(f->ebx, url, sizeof(url)) || f->edx == 0 || !user_range_ok(f->ecx, f->edx) || !user_range_ok(f->esi, 8)) { f->eax = (u32)-1; return; }
+    if (!nic_send_fn || !my_ip) { f->eax = (u32)-3; return; }
+    int e = net_split_url(url, host, sizeof(host), &port, path, sizeof(path));
+    if (e) { f->eax = (u32)(e == 2 ? -5 : -4); return; }
+    if (!net_enter(cur_t)) { f->eax = (u32)-2; return; }
+    u32 code = 0;
+    if (!net_resolve(host, &ip)) f->eax = (u32)-6;
+    else {
+        code = http_get(ip, port, host, path, sys_http_buf, HTTP_MAX, &len);
+        if (!code) f->eax = (u32)-7;
+    }
+    net_leave();
+    if (!code) return;
+    if (len > f->edx) len = f->edx;
+    for (u32 i = 0; i < len; i++) ((u8 *)f->ecx)[i] = sys_http_buf[i];
+    ((u32 *)f->esi)[0] = code;
+    ((u32 *)f->esi)[1] = http_body_off > len ? len : http_body_off;
+    f->eax = len;
+}
+#endif
 
 /* Busca la tarjeta y pide una dirección. 0 = no hay tarjeta; 1 = tarjeta sin dirección; 2 = con dirección. */
 static int net_init(void)

@@ -273,8 +273,7 @@ static int proc_launch_app(const char *name)
 
 static int launch_files(int kind)
 {
-    (void)kind;
-    return proc_launch_app("archivos");
+    return proc_launch_app(kind == 2 ? "navegador" : "archivos");
 }
 
 /* Para el kernel (proceso 0), cuando no tiene nada que hacer: si hay programas listos les deja su turno;
@@ -479,9 +478,11 @@ static int uw_mine(u32 id)
 
 /* int 0x80: eax = número de llamada, ebx y ecx = argumentos; el resultado vuelve en eax.
  *   1 salir(código)   2 escribir(texto, largo)   3 ticks()   4 dormir(ticks)   5 pid()
- *   15 listar  16 info  17 ventana_imagen (archivos)
+ *   15 listar  16 info  17 ventana_imagen (archivos)  18 red_http (descarga una página)
  *   10 ventana_crear  11 ventana_rect  12 ventana_texto  13 ventana_mostrar  14 ventana_evento (ventanas gráficas)
  *   6 leer_tecla()   7 leer_archivo(ruta, buf, max)   8 escribir_archivo(ruta, datos, largo)   9 sbrk(bytes) */
+static void sys_http(struct exc_frame *f);
+
 void syscall_handler(struct exc_frame *f)
 {
     switch (f->eax) {
@@ -604,6 +605,9 @@ void syscall_handler(struct exc_frame *f)
         }
         break;
     }
+    case 18:                                        /* red_http(url, buf, max, &[estado, inicio_cuerpo]) */
+        sys_http(f);
+        break;
     default:
         f->eax = (u32)-1;
     }

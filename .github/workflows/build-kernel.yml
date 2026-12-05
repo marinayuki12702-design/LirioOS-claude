@@ -403,6 +403,41 @@ jobs:
           convert /tmp/http1.ppm ../capturas/http1.png
           convert /tmp/http2.ppm ../capturas/http2.png
 
+      - name: Probar el navegador (ventana, HTML, desplazamiento)
+        working-directory: kernel
+        run: |
+          mkdir -p /tmp/web2
+          python3 - <<'PY'
+          html = ["<html><head><title>Pagina de prueba</title></head><body>",
+                  "<h1>Bienvenida a LirioOS</h1>",
+                  "<p>Esto es un <b>navegador</b> escrito desde cero. Tiene <a href=\"otra.html\">enlaces</a>, listas y mas.</p>",
+                  "<h2>Lista</h2><ul><li>Primero</li><li>Segundo</li><li>Tercero</li></ul><hr>"]
+          for i in range(1, 40):
+              html.append("<p>Parrafo numero %d: texto de relleno para comprobar el ajuste de linea y el desplazamiento de la pagina.</p>" % i)
+          html.append("<p>Fin de la pagina.</p></body></html>")
+          open("/tmp/web2/index.html", "w").write("\n".join(html))
+          PY
+          (cd /tmp/web2 && nohup python3 -m http.server 8081 --bind 0.0.0.0 >/tmp/web2.log 2>&1 &)
+          sleep 2
+          (
+            sleep 12
+            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 5
+            echo "screendump /tmp/nav0.ppm"
+            for k in 1 0 dot 0 dot 2 dot 2 shift-dot 8 0 8 1 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 10
+            echo "screendump /tmp/nav1.ppm"
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "sendkey down"; sleep 0.2; done
+            sleep 3
+            echo "screendump /tmp/nav2.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          cat /tmp/web2.log
+          grep -q 'GET / HTTP/1.0" 200' /tmp/web2.log
+          convert /tmp/nav0.ppm ../capturas/nav0.png
+          convert /tmp/nav1.ppm ../capturas/nav1.png
+          convert /tmp/nav2.ppm ../capturas/nav2.png
+
       - name: Guardar las capturas en el repositorio
         if: always() && github.ref == 'refs/heads/main'
         run: |

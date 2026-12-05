@@ -1405,7 +1405,7 @@ static int (*gui_launch)(int kind);     /* si existe, abre la aplicación como p
 
 static void open_app(int kind)
 {
-    if (kind == 1 && gui_launch && gui_launch(kind)) return;
+    if ((kind == 1 || kind == 2) && gui_launch && gui_launch(kind)) return;
     app_kind = kind;
     app_vis = 1;
     app_w = (kind == 1) ? 580 : 460;
