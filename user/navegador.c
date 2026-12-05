@@ -229,7 +229,7 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
     } else if (seq(name, "br")) {
         if (line_has) newline(); else { cy += 16; }
     } else if (seq(name, "li")) {
-        if (!closing) { block_break(2); add_word("*", 1); }
+        if (!closing) { block_break(2); add_word("*", 1); need_space = 1; }
     } else if (seq(name, "hr")) {
         add_rule();
     } else if (seq(name, "td") || seq(name, "th")) {
