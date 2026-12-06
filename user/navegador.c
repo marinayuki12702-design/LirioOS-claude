@@ -866,6 +866,67 @@ static void load_images(const char *final_status)
     set_status(final_status);
 }
 
+/* ---- cookies (solo para el mismo equipo; sin caducidad, dominio ni ruta) ---- */
+struct cookie { char host[48], name[32], val[96]; };
+static struct cookie jar[16];
+static int njar, jar_next;
+static const char *pending_post;                         /* cuerpo del formulario POST para la próxima petición */
+static int pending_post_len;
+
+static void url_host(const char *u, char *h, int max)
+{
+    if (starts(u, "https://")) u += 8; else if (starts(u, "http://")) u += 7;
+    int n = 0;
+    while (u[n] && u[n] != '/' && u[n] != ':' && n + 1 < max) { h[n] = (char)lower((u8)u[n]); n++; }
+    h[n] = 0;
+}
+
+static void cookie_header(const char *host, char *out, int max)
+{
+    int o = 0, first = 1;
+    out[0] = 0;
+    for (int i = 0; i < njar; i++) {
+        if (!seq(jar[i].host, host)) continue;
+        int need = (int)largo(jar[i].name) + (int)largo(jar[i].val) + 3;
+        if (o + need + (first ? 10 : 0) + 4 >= max) break;
+        if (first) { const char *p = "Cookie: "; while (*p) out[o++] = *p++; first = 0; } else { out[o++] = ';'; out[o++] = ' '; }
+        for (const char *p = jar[i].name; *p; p++) out[o++] = *p;
+        out[o++] = '=';
+        for (const char *p = jar[i].val; *p; p++) out[o++] = *p;
+    }
+    if (!first) { out[o++] = '\r'; out[o++] = '\n'; }
+    out[o] = 0;
+}
+
+static void store_cookies(const u8 *b, u32 hl, const char *host)
+{
+    for (u32 i = 0; i + 12 < hl; i++) {
+        if (i && b[i - 1] != '\n') continue;
+        const char *nm = "set-cookie:";
+        int ok = 1;
+        for (int k = 0; nm[k]; k++) if (lower(b[i + k]) != nm[k]) { ok = 0; break; }
+        if (!ok) continue;
+        u32 j = i + 11;
+        while (j < hl && b[j] == ' ') j++;
+        char name[32], val[96];
+        int nn = 0, vn = 0;
+        while (j < hl && b[j] != '=' && b[j] != ';' && b[j] != '\r' && nn < 31) name[nn++] = (char)b[j++];
+        name[nn] = 0;
+        if (j >= hl || b[j] != '=' || !nn) continue;
+        j++;
+        while (j < hl && b[j] != ';' && b[j] != '\r' && vn < 95) val[vn++] = (char)b[j++];
+        val[vn] = 0;
+        int del = !vn;
+        for (u32 k = j; k + 8 < hl && b[k] != '\n'; k++)         /* Max-Age=0 borra la cookie */
+            if (lower(b[k]) == 'm' && lower(b[k + 1]) == 'a' && lower(b[k + 2]) == 'x' && b[k + 3] == '-' && b[k + 7] == '=' && b[k + 8] == '0' && (k + 9 >= hl || b[k + 9] == ';' || b[k + 9] == '\r')) del = 1;
+        int idx = -1;
+        for (int c = 0; c < njar; c++) if (seq(jar[c].host, host) && seq(jar[c].name, name)) idx = c;
+        if (del) { if (idx >= 0) { jar[idx] = jar[--njar]; } continue; }
+        if (idx < 0) { if (njar < 16) idx = njar++; else { idx = jar_next; jar_next = (jar_next + 1) % 16; } }
+        scopy(jar[idx].host, host, 48); scopy(jar[idx].name, name, 32); scopy(jar[idx].val, val, 96);
+    }
+}
+
 static void fetch(const char *target, int redirects)
 {
     u32 info[2] = { 0, 0 };
@@ -877,7 +938,15 @@ static void fetch(const char *target, int redirects)
     set_status("Cargando...");
     loading = 1;
     dibujar();
-    int r = sys5(18, (u32)full_url, (u32)resp, RESP_SZ, (u32)info, 0);
+    static char chdr[480];
+    char hostn[48];
+    u32 rq[3] = { 0, 0, 0 };
+    url_host(full_url, hostn, sizeof(hostn));
+    cookie_header(hostn, chdr, sizeof(chdr));
+    if (chdr[0]) rq[2] = (u32)chdr;
+    if (pending_post) { rq[0] = (u32)pending_post; rq[1] = (u32)pending_post_len; }
+    pending_post = 0;                                    /* tras una redirección se vuelve a GET */
+    int r = sys5(18, (u32)full_url, (u32)resp, RESP_SZ, (u32)info, (u32)rq);
     loading = 0;
     if (r < 0) {
         const char *m = r == -2 ? "La red está ocupada con otro programa. Inténtalo de nuevo." :
@@ -892,6 +961,7 @@ static void fetch(const char *target, int redirects)
     resp[r] = 0;
     body_off = info[1];
     u32 code = info[0];
+    store_cookies(resp, body_off, hostn);
     if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && redirects < 5) {
         char loc[200], dest[200];
         if (find_header("location", loc, sizeof(loc))) {
@@ -989,32 +1059,39 @@ static void enviar_form(int fi)
     int fm = fields[fi].form;
     if (fm == 255) { set_status("Este campo no esta dentro de un formulario"); return; }
     char dest[200];
-    int o = 0;
+    static char qb[1100];
+    int o = 0, qn = 0;
     if (form_action[fm][0]) resolve(form_action[fm], dest);
     else { scopy(dest, url, 200); }
     for (int k = 0; dest[k]; k++) if (dest[k] == '?') dest[k] = 0;
     if (!dest[0]) { set_status("Formulario sin direccion"); return; }
-    o = (int)largo(dest);
     int first = 1;
     static const char hx[] = "0123456789ABCDEF";
     for (int i = 0; i < nfields; i++) {
         struct field *f = &fields[i];
         if (f->form != fm || !f->name[0] || (f->type == 2 && i != fi)) continue;
-        if (o + 4 >= 199) break;
-        dest[o++] = first ? '?' : '&'; first = 0;
+        if (qn + 4 >= 1000) break;
+        if (!first) qb[qn++] = '&';
+        first = 0;
         for (int pass = 0; pass < 2; pass++) {
             const char *src = pass ? f->value : f->name;
-            for (int k = 0; src[k] && o + 4 < 199; k++) {
+            for (int k = 0; src[k] && qn + 4 < 1090; k++) {
                 u8 c = (u8)src[k];
-                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') dest[o++] = (char)c;
-                else if (c == ' ') dest[o++] = '+';
-                else { dest[o++] = '%'; dest[o++] = hx[c >> 4]; dest[o++] = hx[c & 15]; }
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') qb[qn++] = (char)c;
+                else if (c == ' ') qb[qn++] = '+';
+                else { qb[qn++] = '%'; qb[qn++] = hx[c >> 4]; qb[qn++] = hx[c & 15]; }
             }
-            if (!pass) dest[o++] = '=';
+            if (!pass) qb[qn++] = '=';
         }
     }
-    dest[o] = 0;
-    if (form_post[fm]) set_status("Aviso: POST aun no existe, se envia como GET");
+    qb[qn] = 0;
+    if (form_post[fm] && qn > 0) { pending_post = qb; pending_post_len = qn; }
+    else if (qn > 0) {
+        o = (int)largo(dest);
+        dest[o++] = '?';
+        for (int k = 0; k < qn && o < 199; k++) dest[o++] = qb[k];
+        dest[o] = 0;
+    }
     load(dest, 1);
 }
 
@@ -1132,6 +1209,14 @@ static void scroll_by(int d)
 
 static void tecla(u32 c)
 {
+    if (c == '\t' && nfields) {                                   /* Tab: siguiente campo visible */
+        int k = focus;
+        for (int n = 0; n < nfields; n++) {
+            k = (k + 1) % nfields;
+            if (fields[k].type != 3) { focus = k; break; }
+        }
+        return;
+    }
     if (focus >= 0 && c != 0x100 && c != 0x101) {
         struct field *f = &fields[focus];
         int vl = (int)largo(f->value);

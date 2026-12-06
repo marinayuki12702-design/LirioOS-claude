@@ -825,16 +825,34 @@ static u32 http_body_off;
 /* Pide http://host:port/path. Deja la respuesta entera (cabeceras y cuerpo) en 'out'. Devuelve el código (200...) o 0. */
 static u32 http_fail;                               /* por qué falló la última descarga: 1 conexión, 2 cifrado */
 
+static const u8 *http_post_body;                    /* si no es 0, la petición es POST con este cuerpo */
+static u32 http_post_len;
+static const char *http_extra_hdrs;                 /* cabeceras extra ya terminadas en \r\n (cookies...) */
+
 static u32 http_get(u32 ip, u32 port, const char *host, const char *path, u8 *out, u32 max, u32 *outlen, int use_tls)
 {
-    static char req[400];
+    static char req[2600];
     u32 n = 0;
-    const char *parts[5] = { "GET ", path, " HTTP/1.0\r\nHost: ", host, "\r\nUser-Agent: LirioOS\r\nConnection: close\r\n\r\n" };
-    for (u32 i = 0; i < 5; i++)
+    char clen[24];
+    u32 cl = 0;
+    {
+        u32 v = http_post_len; char tmp[12]; int d = 0;
+        do { tmp[d++] = (char)('0' + v % 10); v /= 10; } while (v);
+        while (d) clen[cl++] = tmp[--d];
+        clen[cl] = 0;
+    }
+    const char *post_hdr1 = "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    const char *parts[10] = { http_post_body ? "POST " : "GET ", path, " HTTP/1.0\r\nHost: ", host, "\r\nUser-Agent: LirioOS\r\nConnection: close\r\n",
+                              http_extra_hdrs ? http_extra_hdrs : "", http_post_body ? post_hdr1 : "", http_post_body ? clen : "", http_post_body ? "\r\n\r\n" : "\r\n", "" };
+    for (u32 i = 0; i < 10; i++)
         for (const char *p = parts[i]; *p; p++) {
             if (n >= sizeof(req) - 1) return 0;
             req[n++] = *p;
         }
+    if (http_post_body) {
+        if (n + http_post_len > sizeof(req)) return 0;
+        for (u32 i = 0; i < http_post_len; i++) req[n++] = (char)http_post_body[i];
+    }
     *outlen = 0; http_body_off = 0; http_fail = 1;
     if (!tcp_connect(ip, port)) return 0;
     if (use_tls) {
@@ -887,6 +905,19 @@ static void sys_http(struct exc_frame *f)
     u32 port, ip, len = 0;
     if (!user_cstr(f->ebx, url, sizeof(url)) || f->edx == 0 || !user_range_ok(f->ecx, f->edx) || !user_range_ok(f->esi, 8)) { f->eax = (u32)-1; return; }
     if (!nic_send_fn || !my_ip) { f->eax = (u32)-3; return; }
+    static char xh[700];
+    const u8 *pbody = 0; u32 plen = 0;
+    xh[0] = 0;
+    if (f->edi) {                                   /* edi -> [cuerpo POST o 0, largo, cabeceras extra o 0] */
+        if (!user_range_ok(f->edi, 12)) { f->eax = (u32)-1; return; }
+        const u32 *rq = (const u32 *)f->edi;
+        if (rq[0]) {
+            plen = rq[1];
+            if (plen == 0 || plen > 1500 || !user_range_ok(rq[0], plen)) { f->eax = (u32)-1; return; }
+            pbody = (const u8 *)rq[0];
+        }
+        if (rq[2] && !user_cstr(rq[2], xh, sizeof(xh))) { f->eax = (u32)-1; return; }
+    }
     int tls;
     int e = net_split_url(url, host, sizeof(host), &port, path, sizeof(path), &tls);
     if (e) { f->eax = (u32)-4; return; }
@@ -894,7 +925,9 @@ static void sys_http(struct exc_frame *f)
     u32 code = 0;
     if (!net_resolve(host, &ip)) f->eax = (u32)-6;
     else {
+        http_post_body = pbody; http_post_len = plen; http_extra_hdrs = xh[0] ? xh : 0;
         code = http_get(ip, port, host, path, sys_http_buf, HTTP_MAX, &len, tls);
+        http_post_body = 0; http_post_len = 0; http_extra_hdrs = 0;
         if (!code) f->eax = (u32)(http_fail == 2 ? -8 : -7);
     }
     net_leave();
