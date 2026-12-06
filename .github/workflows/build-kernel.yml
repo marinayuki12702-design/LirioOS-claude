@@ -467,6 +467,31 @@ jobs:
           convert /tmp/img1.ppm ../capturas/img1.png
           convert /tmp/img2.ppm ../capturas/img2.png
 
+      - name: Probar formularios y colores CSS en el navegador
+        working-directory: kernel
+        run: |
+          mkdir -p /tmp/web5
+          cat > /tmp/web5/index.html <<'HTML'
+          <html><head><style>body{background:#2a1b4d} h1{color:#ffd1f0} .rojo{color:#ff6b6b} #verde{color:rgb(120,255,160)}</style></head>
+          <body><h1>Formulario y CSS</h1>
+          <p>Texto normal sobre fondo oscuro.</p><p class="rojo">Esto sale en rojo.</p><p id="verde">Esto sale en verde.</p>
+          <form action="/buscar" method="get"><p>Buscar: <input name="q" value="lirio os" size="20"> <input type="submit" value="Buscar"></p></form>
+          </body></html>
+          HTML
+          (cd /tmp/web5 && nohup python3 -m http.server 8083 --bind 0.0.0.0 >/tmp/web5.log 2>&1 &)
+          sleep 2
+          (
+            sleep 12
+            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 5
+            for k in 1 0 dot 0 dot 2 dot 2 shift-dot 8 0 8 3 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 10
+            echo "screendump /tmp/css1.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          grep -q 'GET / HTTP/1.0" 200' /tmp/web5.log
+          convert /tmp/css1.ppm ../capturas/css1.png
+
       - name: Probar HTTPS (TLS 1.2 contra un servidor openssl local)
         working-directory: kernel
         run: |

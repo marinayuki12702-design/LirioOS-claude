@@ -62,6 +62,14 @@ static int npics, pic_seq;
 static u32 picpix[PIC_POOL];
 static u32 pic_used;
 static u8 imgdl[IMG_DL];
+/* formularios (solo envío por GET) */
+#define MAX_FORMS  6
+#define MAX_FIELDS 24
+struct field { char name[24], value[64]; unsigned char type, form, size; };   /* type: 0 texto, 1 contraseña, 2 enviar, 3 oculto */
+static struct field fields[MAX_FIELDS];
+static char form_action[MAX_FORMS][HREF_SZ];
+static unsigned char form_post[MAX_FORMS];
+static int nfields, nforms, field_seq, form_seq, cur_form = -1, focus = -1;
 static u32 html_off, html_len;
 static int is_html_page;
 static char title[28];
@@ -76,6 +84,10 @@ static int nhist;
 static char status[80];
 static int hover = -1, hover_link = -1;
 static int loading;
+static u32 page_bg = C_PAGE;
+static int page_dark;                                       /* fondo oscuro y la página no fija el color del texto */
+static int nrules, cs_n;
+static int attr(const char *t, int tn, const char *name, char *out, int max);
 
 /* ---- composición del texto ---- */
 static int cx, cy, lh, line_has, need_space, pending_gap;
@@ -87,7 +99,8 @@ static void reset_layout(void)
 {
     nit = 0; pool_n = 0; nlinks = 0; title[0] = 0; full = 0;
     cx = left; cy = 8; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
-    hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1; pic_seq = 0;
+    hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1; pic_seq = 0; field_seq = 0; form_seq = 0; cur_form = -1;
+    page_bg = C_PAGE; page_dark = 0; nrules = 0; cs_n = 0;
 }
 
 static void newline(void)
@@ -102,9 +115,173 @@ static void block_break(int gap)
     if (gap > pending_gap) pending_gap = gap;
 }
 
+
+/* ---- CSS básico: color y fondo (etiquetas, .clase, #id, style="...", <font color>, bgcolor) ---- */
+struct rule { char sel[20]; u32 color, bg; unsigned char hc, hb; };
+static struct rule rules[40];
+struct cstk { char name[12]; u32 color; };
+static struct cstk cstack[16];
+
+static int hexv(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+static int parse_color(const char *s, u32 *out)
+{
+    static const struct { const char *n; u32 c; } names[] = {
+        { "black", 0x000000 }, { "white", 0xFFFFFF }, { "red", 0xFF0000 }, { "green", 0x008000 }, { "blue", 0x0000FF }, { "yellow", 0xFFFF00 },
+        { "orange", 0xFFA500 }, { "purple", 0x800080 }, { "pink", 0xFFC0CB }, { "gray", 0x808080 }, { "grey", 0x808080 }, { "brown", 0xA52A2A },
+        { "cyan", 0x00FFFF }, { "aqua", 0x00FFFF }, { "magenta", 0xFF00FF }, { "navy", 0x000080 }, { "teal", 0x008080 }, { "silver", 0xC0C0C0 },
+        { "lime", 0x00FF00 }, { "maroon", 0x800000 }, { "olive", 0x808000 }, { "gold", 0xFFD700 }, { "crimson", 0xDC143C }, { "violet", 0xEE82EE }
+    };
+    while (is_space(*s)) s++;
+    if (*s == '#') {
+        int d[6], n = 0;
+        s++;
+        while (n < 6 && hexv((u8)s[n]) >= 0) { d[n] = hexv((u8)s[n]); n++; }
+        if (n == 3) { *out = (u32)((d[0] * 17) << 16 | (d[1] * 17) << 8 | (d[2] * 17)); return 1; }
+        if (n == 6) { *out = (u32)(((d[0] << 4 | d[1]) << 16) | ((d[2] << 4 | d[3]) << 8) | (d[4] << 4 | d[5])); return 1; }
+        return 0;
+    }
+    if (starts(s, "rgb")) {
+        while (*s && *s != '(') s++;
+        if (*s != '(') return 0;
+        s++;
+        u32 c = 0;
+        for (int k = 0; k < 3; k++) {
+            int val = 0;
+            while (is_space(*s)) s++;
+            if (*s < '0' || *s > '9') return 0;
+            while (*s >= '0' && *s <= '9') val = val * 10 + *s++ - '0';
+            if (*s == '%') { val = val * 255 / 100; s++; }
+            if (val > 255) val = 255;
+            c = (c << 8) | (u32)val;
+            while (is_space(*s) || *s == ',' || *s == '/') s++;
+        }
+        *out = c;
+        return 1;
+    }
+    for (u32 i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        u32 n = largo(names[i].n);
+        if (starts(s, names[i].n) && !((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z'))) { *out = names[i].c; return 1; }
+    }
+    return 0;
+}
+
+/* declaraciones "a:b; c:d" -> color y fondo */
+static void css_decls(const char *d, int n, u32 *col, unsigned char *hc, u32 *bg, unsigned char *hb)
+{
+    int i = 0;
+    while (i < n) {
+        while (i < n && (is_space(d[i]) || d[i] == ';')) i++;
+        int ps = i;
+        while (i < n && d[i] != ':' && d[i] != ';') i++;
+        int pe = i;
+        while (pe > ps && is_space(d[pe - 1])) pe--;
+        if (i >= n || d[i] != ':') continue;
+        i++;
+        int vs = i;
+        while (i < n && d[i] != ';') i++;
+        char val[48]; int vn = 0;
+        for (int k = vs; k < i && vn < 47; k++) val[vn++] = d[k];
+        val[vn] = 0;
+        char pn[24]; int pl = 0;
+        for (int k = ps; k < pe && pl < 23; k++) pn[pl++] = (char)lower((u8)d[k]);
+        pn[pl] = 0;
+        u32 c;
+        if (seq(pn, "color")) { if (parse_color(val, &c)) { *col = c; *hc = 1; } }
+        else if (seq(pn, "background-color") || seq(pn, "background")) {
+            for (int k = 0; val[k]; k++) if (parse_color(val + k, &c) && (k == 0 || is_space(val[k - 1]))) { *bg = c; *hb = 1; break; }
+        }
+    }
+}
+
+static void css_parse(const char *c, int n)                 /* contenido de <style> */
+{
+    int i = 0;
+    while (i < n) {
+        if (c[i] == '/' && i + 1 < n && c[i + 1] == '*') { i += 2; while (i + 1 < n && !(c[i] == '*' && c[i + 1] == '/')) i++; i += 2; continue; }
+        int ss = i;
+        while (i < n && c[i] != '{') i++;
+        if (i >= n) break;
+        int se = i;
+        i++;
+        int ds = i;
+        while (i < n && c[i] != '}') i++;
+        int de = i;
+        i++;
+        u32 col = 0, bg = 0; unsigned char hc = 0, hb = 0;
+        css_decls(c + ds, de - ds, &col, &hc, &bg, &hb);
+        if (c[ss] == '@' || (!hc && !hb)) continue;
+        int k = ss;                                          /* lista de selectores separados por coma */
+        while (k < se) {
+            while (k < se && (is_space(c[k]) || c[k] == ',')) k++;
+            char sel[20]; int sn = 0, simple = 1;
+            while (k < se && c[k] != ',') {
+                if (is_space(c[k]) || c[k] == '>' || c[k] == '+' || c[k] == ':' || c[k] == '[' || c[k] == '~') simple = 0;
+                if (sn < 19) sel[sn++] = (char)lower((u8)c[k]);
+                k++;
+            }
+            while (sn && is_space(sel[sn - 1])) sn--;
+            sel[sn] = 0;
+            if (simple && sn && nrules < 40) {
+                struct rule *r = &rules[nrules++];
+                scopy(r->sel, sel, 20);
+                r->color = col; r->bg = bg; r->hc = hc; r->hb = hb;
+            }
+        }
+    }
+}
+
+static void css_pop(const char *name)
+{
+    for (int i = cs_n - 1; i >= 0; i--) if (seq(cstack[i].name, name)) { cs_n = i; return; }
+}
+
+static int css_color_now(u32 *c) { if (cs_n) { *c = cstack[cs_n - 1].color; return 1; } return 0; }
+
+static void css_open(const char *name, const char *t, int tn)
+{
+    u32 col = 0, bg = 0; unsigned char hc = 0, hb = 0;
+    char cls[40], id[24], sty[120], tmp[16];
+    for (int i = 0; i < nrules; i++) {                       /* en orden: las reglas de después ganan */
+        const char *sel = rules[i].sel;
+        int ok = 0;
+        if (sel[0] == '.' || sel[0] == '#') {
+            const char *src = sel[0] == '.' ? cls : id;
+            cls[0] = id[0] = 0;
+            if (sel[0] == '.' && attr(t, tn, "class", cls, sizeof(cls))) {
+                int k = 0;
+                while (cls[k] && !ok) {
+                    while (cls[k] == ' ') k++;
+                    int m = 0;
+                    while (cls[k + m] && cls[k + m] != ' ' && sel[1 + m] == cls[k + m]) m++;
+                    if (sel[1 + m] == 0 && (cls[k + m] == 0 || cls[k + m] == ' ')) ok = 1;
+                    while (cls[k] && cls[k] != ' ') k++;
+                }
+            } else if (sel[0] == '#' && attr(t, tn, "id", id, sizeof(id))) ok = seq(id + 0, sel + 1);
+            (void)src;
+        } else ok = seq(sel, name) || seq(sel, "*");
+        if (ok) { if (rules[i].hc) { col = rules[i].color; hc = 1; } if (rules[i].hb) { bg = rules[i].bg; hb = 1; } }
+    }
+    if (attr(t, tn, "style", sty, sizeof(sty))) css_decls(sty, (int)largo(sty), &col, &hc, &bg, &hb);
+    u32 c;
+    if (seq(name, "font") && attr(t, tn, "color", tmp, sizeof(tmp)) && parse_color(tmp, &c)) { col = c; hc = 1; }
+    if (seq(name, "body")) {
+        if (attr(t, tn, "bgcolor", tmp, sizeof(tmp)) && parse_color(tmp, &c)) { bg = c; hb = 1; }
+        if (attr(t, tn, "text", tmp, sizeof(tmp)) && parse_color(tmp, &c)) { col = c; hc = 1; }
+    }
+    if (hb && (seq(name, "body") || seq(name, "html"))) {
+        page_bg = bg;
+        page_dark = (((bg >> 16) & 255) * 3 + ((bg >> 8) & 255) * 6 + (bg & 255)) / 10 < 110;
+    }
+    if (hc && cs_n < 16) { scopy(cstack[cs_n].name, name, 12); cstack[cs_n++].color = col; }
+}
+
 static u32 cur_color(void)
 {
-    if (cur_link >= 0) return C_LINK;
+    u32 cc;
+    if (cur_link >= 0) return page_dark ? 0x9CC4FF : C_LINK;
+    if (css_color_now(&cc)) return cc;
+    if (page_dark) return 0xF0E8FF;
     if (hcolor) return hcolor;
     return emph ? C_EMPH : C_TEXT;
 }
@@ -163,6 +340,15 @@ static void add_rule(void)
     cy += pending_gap; pending_gap = 0;
     put_item(left, cy + 4, "", 0, 0, 1, -1, 0);
     cy += 12;
+}
+
+static void field_size(int i, int *w, int *h)
+{
+    struct field *f = &fields[i];
+    if (f->type == 2) { *w = nchars(f->value, (int)largo(f->value)) * 8 + 16; *h = 22; return; }
+    int c = f->size ? f->size : 20;
+    if (c > (right - left) / 8 - 2) c = (right - left) / 8 - 2;
+    *w = c * 8 + 8; *h = 20;
 }
 
 static void pic_size(int p, int *w, int *h)
@@ -240,12 +426,62 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
     while (i < tn && nn < 11 && !is_space(t[i]) && t[i] != '/') name[nn++] = (char)lower((u8)t[i++]);
     name[nn] = 0;
     if (!nn) return;
+    if (closing) css_pop(name); else css_open(name, t, tn);
 
     if (seq(name, "h1")) {
         if (!closing) { block_break(12); hscale = 2; hcolor = C_H1; } else { hscale = 1; hcolor = 0; block_break(8); }
     } else if (seq(name, "h2") || seq(name, "h3") || seq(name, "h4")) {
         if (!closing) { block_break(10); hcolor = name[1] == '2' ? C_H2 : C_EMPH; } else { hcolor = 0; block_break(6); }
-    } else if (seq(name, "p") || seq(name, "ul") || seq(name, "ol") || seq(name, "blockquote") || seq(name, "table") || seq(name, "form")) {
+    } else if (seq(name, "form")) {
+        block_break(8);
+        if (closing) cur_form = -1;
+        else {
+            char tmp[HREF_SZ];
+            if (form_seq < nforms) cur_form = form_seq++;
+            else if (nforms < MAX_FORMS) {
+                cur_form = nforms++; form_seq = nforms;
+                if (!attr(t, tn, "action", tmp, HREF_SZ)) tmp[0] = 0;
+                scopy(form_action[cur_form], tmp, HREF_SZ);
+                form_post[cur_form] = attr(t, tn, "method", tmp, HREF_SZ) && starts(tmp, "post");
+            } else cur_form = -1;
+        }
+    } else if (seq(name, "input") && !closing) {
+        char ty[16], nb[12], val[64];
+        int type = 0;
+        if (attr(t, tn, "type", ty, sizeof(ty))) {
+            if (starts(ty, "password")) type = 1;
+            else if (starts(ty, "submit") || starts(ty, "button")) type = 2;
+            else if (starts(ty, "hidden")) type = 3;
+            else if (starts(ty, "text") || starts(ty, "search") || starts(ty, "email") || starts(ty, "url") || starts(ty, "number") || starts(ty, "tel")) type = 0;
+            else return;                                                  /* casillas, archivos, etc.: no se admiten */
+        }
+        int fi = -1;
+        if (field_seq < nfields) fi = field_seq++;
+        else if (nfields < MAX_FIELDS) {
+            fi = nfields++; field_seq = nfields;
+            struct field *f = &fields[fi];
+            if (!attr(t, tn, "name", f->name, sizeof(f->name))) f->name[0] = 0;
+            if (!attr(t, tn, "value", val, sizeof(val))) val[0] = 0;
+            if (type == 2 && !val[0]) scopy(val, "Enviar", sizeof(val));
+            scopy(f->value, val, sizeof(f->value));
+            f->type = (unsigned char)type; f->form = (unsigned char)(cur_form < 0 ? 255 : cur_form);
+            int sz = 0;
+            if (attr(t, tn, "size", nb, sizeof(nb))) for (int k = 0; nb[k] >= '0' && nb[k] <= '9'; k++) sz = sz * 10 + nb[k] - '0';
+            f->size = (unsigned char)(sz > 60 ? 60 : sz);
+        }
+        if (fi >= 0 && fields[fi].type != 3) {
+            int w, h;
+            field_size(fi, &w, &h);
+            int sp = (line_has && need_space) ? 8 : 0;
+            if (line_has && cx + sp + w > right) { newline(); sp = 0; }
+            if (!line_has) { cy += pending_gap; pending_gap = 0; }
+            int before = nit;
+            put_item(cx + sp, cy, "", 0, 0, 255, -1, 0);
+            if (nit > before) it[nit - 1].off = (unsigned short)fi;
+            cx += sp + w + 4; line_has = 1; need_space = 0;
+            if (h + 4 > lh) lh = h + 4;
+        }
+    } else if (seq(name, "p") || seq(name, "ul") || seq(name, "ol") || seq(name, "blockquote") || seq(name, "table")) {
         block_break(8);
     } else if (seq(name, "div") || seq(name, "tr") || seq(name, "section") || seq(name, "article") || seq(name, "header") ||
                seq(name, "footer") || seq(name, "nav") || seq(name, "main") || seq(name, "dl") || seq(name, "dt") || seq(name, "dd")) {
@@ -334,6 +570,7 @@ static void parse_html(const u8 *s, int n)
                 const char *end = starts(t, "script") ? "</script" : "</style";
                 int k = j + 1;
                 while (k < n) { if (s[k] == '<' && starts((const char *)s + k, end)) break; k++; }
+                if (starts(t, "style")) css_parse((const char *)s + j + 1, k - j - 1);
                 i = k;
                 continue;
             }
@@ -386,7 +623,7 @@ static void parse_plain(const u8 *s, int n)
 
 static void page_html(const char *html)
 {
-    npics = 0; pic_used = 0; is_html_page = 0;
+    npics = 0; pic_used = 0; is_html_page = 0; nfields = 0; nforms = 0; focus = -1;
     reset_layout();
     scroll = 0; hover_link = -1;
     parse_html((const u8 *)html, (int)largo(html));
@@ -533,7 +770,7 @@ static int img_fetch(int i)
         struct want wt = { right - left, 400, pics[i].pw };
         int dw, dh;
         u32 *dst = picpix + pic_used;
-        if (img_decode(imgdl + info[1], (u32)r - info[1], &wt, C_PAGE, dst, PIC_POOL - pic_used, &dw, &dh) != IMG_OK) return 0;
+        if (img_decode(imgdl + info[1], (u32)r - info[1], &wt, page_bg, dst, PIC_POOL - pic_used, &dw, &dh) != IMG_OK) return 0;
         pics[i].px = dst; pics[i].dw = (short)dw; pics[i].dh = (short)dh;
         pic_used += (u32)(dw * dh);
         return 1;
@@ -605,7 +842,7 @@ static void fetch(const char *target, int redirects)
         html = has_html; text = has_text && !has_html;
         if (!has_html && !has_text) { show_error("Este tipo de archivo no se puede mostrar."); return; }
     }
-    npics = 0; pic_used = 0;
+    npics = 0; pic_used = 0; nfields = 0; nforms = 0; focus = -1;
     reset_layout();
     scroll = 0; hover_link = -1;
     is_html_page = html; html_off = body_off; html_len = (u32)r - body_off;
@@ -666,13 +903,83 @@ static int link_at(int x, int y)
     return -1;
 }
 
+static int field_at(int x, int y)
+{
+    if (y < TB || y >= TB + VH || x >= VW) return -1;
+    int dy = y - TB + scroll;
+    for (int i = 0; i < nit; i++) {
+        struct item *t = &it[i];
+        if (t->scale != 255) continue;
+        int w, h;
+        field_size(t->off, &w, &h);
+        if (x >= t->x && x < t->x + w && dy >= t->y && dy < t->y + h) return t->off;
+    }
+    return -1;
+}
+
+static void enviar_form(int fi)
+{
+    int fm = fields[fi].form;
+    if (fm == 255) { set_status("Este campo no esta dentro de un formulario"); return; }
+    char dest[200];
+    int o = 0;
+    if (form_action[fm][0]) resolve(form_action[fm], dest);
+    else { scopy(dest, url, 200); }
+    for (int k = 0; dest[k]; k++) if (dest[k] == '?') dest[k] = 0;
+    if (!dest[0]) { set_status("Formulario sin direccion"); return; }
+    o = (int)largo(dest);
+    int first = 1;
+    static const char hx[] = "0123456789ABCDEF";
+    for (int i = 0; i < nfields; i++) {
+        struct field *f = &fields[i];
+        if (f->form != fm || !f->name[0] || (f->type == 2 && i != fi)) continue;
+        if (o + 4 >= 199) break;
+        dest[o++] = first ? '?' : '&'; first = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            const char *src = pass ? f->value : f->name;
+            for (int k = 0; src[k] && o + 4 < 199; k++) {
+                u8 c = (u8)src[k];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') dest[o++] = (char)c;
+                else if (c == ' ') dest[o++] = '+';
+                else { dest[o++] = '%'; dest[o++] = hx[c >> 4]; dest[o++] = hx[c & 15]; }
+            }
+            if (!pass) dest[o++] = '=';
+        }
+    }
+    dest[o] = 0;
+    if (form_post[fm]) set_status("Aviso: POST aun no existe, se envia como GET");
+    load(dest, 1);
+}
+
 static void dibujar(void)
 {
-    ventana_rect(v, 0, TB, VW, VH, C_PAGE);
+    ventana_rect(v, 0, TB, VW, VH, page_bg);
     for (int i = 0; i < nit; i++) {
         struct item *t = &it[i];
         int sy = t->y - scroll + TB;
-        if (sy + 8 * t->scale < TB || sy >= TB + VH) continue;
+        if (t->scale && t->scale != 255 && (sy + 8 * t->scale < TB || sy >= TB + VH)) continue;
+        if (t->scale == 255) {                                            /* campo de formulario */
+            int fw, fh;
+            struct field *f = &fields[t->off];
+            field_size(t->off, &fw, &fh);
+            if (sy + fh < TB || sy >= TB + VH) continue;
+            if (f->type == 2) {
+                ventana_rect(v, t->x, sy, fw, fh, C_BTN);
+                ventana_texto(v, t->x + 8, sy + 7, f->value, 0xFFFFFF, 1);
+            } else {
+                char tmp[70];
+                int n = 0, vl = (int)largo(f->value), maxc = (fw - 8) / 8 - (t->off == focus ? 1 : 0), st = 0;
+                if (nchars(f->value, vl) > maxc) { int skip = nchars(f->value, vl) - maxc; while (skip > 0 && st < vl) { st++; if ((((u8)f->value[st]) & 0xC0) != 0x80) skip--; } }
+                for (int k = st; k < vl && n < 64; k++) tmp[n++] = f->type == 1 ? ((((u8)f->value[k]) & 0xC0) == 0x80 ? 0 : '*') : f->value[k];
+                if (f->type == 1) { int m = 0; for (int k = 0; k < n; k++) if (tmp[k]) tmp[m++] = tmp[k]; n = m; }
+                if (t->off == focus) tmp[n++] = '_';
+                tmp[n] = 0;
+                ventana_rect(v, t->x, sy, fw, fh, t->off == focus ? C_H1 : C_SOFT);
+                ventana_rect(v, t->x + 1, sy + 1, fw - 2, fh - 2, 0xFFFFFF);
+                ventana_texto(v, t->x + 4, sy + 6, tmp, C_TEXT, 1);
+            }
+            continue;
+        }
         if (!t->scale) {                                                  /* imagen */
             int pw, ph;
             struct pic *pc = &pics[t->off];
@@ -681,7 +988,7 @@ static void dibujar(void)
             if (pc->state == 1) ventana_pixeles(v, t->x, sy, pw, ph, pc->px);
             else {
                 ventana_rect(v, t->x, sy, pw, ph, C_SOFT);
-                ventana_rect(v, t->x + 1, sy + 1, pw - 2, ph - 2, C_PAGE);
+                ventana_rect(v, t->x + 1, sy + 1, pw - 2, ph - 2, page_bg);
                 ventana_texto(v, t->x + 6, sy + 6, pc->alt[0] ? pc->alt : "imagen", C_SOFT, 1);
             }
             if (t->link >= 0 && t->link == hover_link) ventana_rect(v, t->x, sy + ph, pw, 2, 0xD0307A);
@@ -758,6 +1065,21 @@ static void scroll_by(int d)
 
 static void tecla(u32 c)
 {
+    if (focus >= 0 && c != 0x100 && c != 0x101) {
+        struct field *f = &fields[focus];
+        int vl = (int)largo(f->value);
+        if (c == '\n') { enviar_form(focus); return; }
+        if (f->type == 2) return;
+        if (c == '\b') {
+            while (vl > 0 && (((u8)f->value[vl - 1]) & 0xC0) == 0x80) vl--;
+            if (vl > 0) vl--;
+            f->value[vl] = 0;
+        } else if (c >= 32 && c < 256 && c != 127 && vl + 3 < (int)sizeof(f->value)) {
+            put_latin1(f->value, &vl, (int)c);
+            f->value[vl] = 0;
+        }
+        return;
+    }
     if (c == 0x100) scroll_by(-32);
     else if (c == 0x101) scroll_by(32);
     else if (c == '\n') { if (alen) load(addr, 1); }
@@ -784,7 +1106,11 @@ static void clic(int x, int y)
         if (th < 20) th = 20;
         int ty = TB + (doc_h > VH ? scroll * (VH - th) / (doc_h - VH) : 0);
         if (y < ty) scroll_by(-VH + 32); else if (y >= ty + th) scroll_by(VH - 32);
+    } else if (field_at(x, y) >= 0) {
+        int fi = field_at(x, y);
+        if (fields[fi].type == 2) { focus = fi; enviar_form(fi); } else focus = fi;
     } else {
+        focus = -1;
         int l = link_at(x, y);
         if (l >= 0) {
             char dest[200];
