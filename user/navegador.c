@@ -348,7 +348,7 @@ static void field_size(int i, int *w, int *h)
     if (f->type == 2) { *w = nchars(f->value, (int)largo(f->value)) * 8 + 16; *h = 22; return; }
     int c = f->size ? f->size : 20;
     if (c > (right - left) / 8 - 2) c = (right - left) / 8 - 2;
-    *w = c * 8 + 8; *h = 20;
+    *w = c * 8 + 8; *h = 22;
 }
 
 static void pic_size(int p, int *w, int *h)
@@ -965,7 +965,7 @@ static void dibujar(void)
             if (sy + fh < TB || sy >= TB + VH) continue;
             if (f->type == 2) {
                 ventana_rect(v, t->x, sy, fw, fh, C_BTN);
-                ventana_texto(v, t->x + 8, sy + 7, f->value, 0xFFFFFF, 1);
+                ventana_texto(v, t->x + 8, sy + 3, f->value, 0xFFFFFF, 1);
             } else {
                 char tmp[70];
                 int n = 0, vl = (int)largo(f->value), maxc = (fw - 8) / 8 - (t->off == focus ? 1 : 0), st = 0;
@@ -976,7 +976,7 @@ static void dibujar(void)
                 tmp[n] = 0;
                 ventana_rect(v, t->x, sy, fw, fh, t->off == focus ? C_H1 : C_SOFT);
                 ventana_rect(v, t->x + 1, sy + 1, fw - 2, fh - 2, 0xFFFFFF);
-                ventana_texto(v, t->x + 4, sy + 6, tmp, C_TEXT, 1);
+                ventana_texto(v, t->x + 4, sy + 3, tmp, C_TEXT, 1);
             }
             continue;
         }
