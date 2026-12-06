@@ -1,4 +1,5 @@
 #include "lirio.h"
+#include "imagen.h"
 
 /* Navegador de LirioOS: descarga páginas por HTTP (llamada 18 del sistema) y pinta HTML sencillo:
  * títulos, párrafos, listas, enlaces (clic), negritas, preformateado y entidades. Sin imágenes ni estilos. */
@@ -14,7 +15,10 @@
 #define MAX_IT    2500
 #define MAX_LINKS 160
 #define HREF_SZ   128
-#define RESP_SZ   60000
+#define RESP_SZ   120000
+#define MAX_PICS  10
+#define PIC_POOL  300000            /* píxeles reservados para todas las imágenes de la página */
+#define IMG_DL    400000
 
 #define C_PAGE  0xF4EEFF
 #define C_TEXT  0x2B2147
@@ -30,6 +34,7 @@
 static int v;
 static u32 body_off;
 static void dibujar(void);
+static void resolve(const char *href, char *out);
 
 /* ---- texto ---- */
 static void scopy(char *d, const char *s, u32 max) { u32 i = 0; while (s[i] && i + 1 < max) { d[i] = s[i]; i++; } d[i] = 0; }
@@ -49,6 +54,16 @@ static struct item it[MAX_IT];
 static int nit;
 static char hrefs[MAX_LINKS][HREF_SZ];
 static int nlinks;
+
+/* imágenes de la página: se descargan después del texto y se recompone */
+struct pic { char src[200], alt[40]; short pw, ph, dw, dh; int state; u32 *px; };   /* state: 0 pendiente, 1 lista, 2 fallida */
+static struct pic pics[MAX_PICS];
+static int npics, pic_seq;
+static u32 picpix[PIC_POOL];
+static u32 pic_used;
+static u8 imgdl[IMG_DL];
+static u32 html_off, html_len;
+static int is_html_page;
 static char title[28];
 static int doc_h, scroll;
 static int full;                             /* la página no cabía entera en la memoria del navegador */
@@ -72,7 +87,7 @@ static void reset_layout(void)
 {
     nit = 0; pool_n = 0; nlinks = 0; title[0] = 0; full = 0;
     cx = left; cy = 8; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
-    hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1;
+    hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1; pic_seq = 0;
 }
 
 static void newline(void)
@@ -148,6 +163,15 @@ static void add_rule(void)
     cy += pending_gap; pending_gap = 0;
     put_item(left, cy + 4, "", 0, 0, 1, -1, 0);
     cy += 12;
+}
+
+static void pic_size(int p, int *w, int *h)
+{
+    if (pics[p].state == 1) { *w = pics[p].dw; *h = pics[p].dh; return; }
+    *w = pics[p].pw ? pics[p].pw : 120;
+    *h = pics[p].ph ? pics[p].ph : (pics[p].pw ? pics[p].pw * 3 / 4 : 60);
+    if (*w > right - left) *w = right - left;
+    if (*h > 400) *h = 400;
 }
 
 /* ---- HTML ---- */
@@ -247,9 +271,38 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
     } else if (seq(name, "title")) {
         in_title = !closing;
     } else if (seq(name, "img")) {
-        char alt[40];
-        if (!closing) {
-            if (attr(t, tn, "alt", alt, sizeof(alt)) && alt[0]) {
+        if (closing) return;
+        char alt[40], sv[200], res[200], nb[12];
+        int aw = 0, ah = 0, p = -1;
+        if (attr(t, tn, "width", nb, sizeof(nb))) for (int k = 0; nb[k] >= '0' && nb[k] <= '9'; k++) aw = aw * 10 + nb[k] - '0';
+        if (attr(t, tn, "height", nb, sizeof(nb))) for (int k = 0; nb[k] >= '0' && nb[k] <= '9'; k++) ah = ah * 10 + nb[k] - '0';
+        if ((aw && aw <= 2) || (ah && ah <= 2)) return;                  /* píxeles de seguimiento */
+        if (!attr(t, tn, "alt", alt, sizeof(alt))) alt[0] = 0;
+        if (attr(t, tn, "src", sv, sizeof(sv)) && !starts(sv, "data:")) {
+            resolve(sv, res);
+            if (res[0]) {
+                if (pic_seq < npics) p = pic_seq++;
+                else if (npics < MAX_PICS) {
+                    p = npics++; pic_seq = npics;
+                    scopy(pics[p].src, res, 200); scopy(pics[p].alt, alt, 40);
+                    pics[p].pw = (short)(aw > 600 ? 600 : aw); pics[p].ph = (short)(ah > 400 ? 400 : ah);
+                    pics[p].state = 0; pics[p].px = 0;
+                }
+            }
+        }
+        if (p >= 0 && pics[p].state != 2) {
+            int w, h;
+            pic_size(p, &w, &h);
+            int sp = (line_has && need_space) ? 8 : 0;
+            if (line_has && cx + sp + w > right) { newline(); sp = 0; }
+            if (!line_has) { cy += pending_gap; pending_gap = 0; }
+            int before = nit;
+            put_item(cx + sp, cy, "", 0, 0, 0, cur_link, 0);
+            if (nit > before) it[nit - 1].off = (unsigned short)p;
+            cx += sp + w + 4; line_has = 1; need_space = 0;
+            if (h + 4 > lh) lh = h + 4;
+        } else {
+            if (alt[0]) {
                 char w[48]; int n = 0;
                 w[n++] = '[';
                 for (int k = 0; alt[k] && n < 44; k++) w[n++] = alt[k];
@@ -259,7 +312,6 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
         }
     }
 }
-
 static void parse_html(const u8 *s, int n)
 {
     int i = 0;
@@ -334,6 +386,7 @@ static void parse_plain(const u8 *s, int n)
 
 static void page_html(const char *html)
 {
+    npics = 0; pic_used = 0; is_html_page = 0;
     reset_layout();
     scroll = 0; hover_link = -1;
     parse_html((const u8 *)html, (int)largo(html));
@@ -422,8 +475,9 @@ static void show_error(const char *msg)
 }
 
 static void load(const char *target, int push);
+static void load_images(const char *final_status);
 
-static int find_header(const char *name, char *out, int max)       /* busca una cabecera en las de la respuesta */
+static int find_header_in(const u8 *resp, u32 body_off, const char *name, char *out, int max)
 {
     int nl = largo(name);
     for (u32 i = 0; i + nl + 1 < body_off; i++) {
@@ -439,6 +493,73 @@ static int find_header(const char *name, char *out, int max)       /* busca una 
         return 1;
     }
     return 0;
+}
+
+static int find_header(const char *name, char *out, int max) { return find_header_in(resp, body_off, name, out, max); }
+
+static void relayout(void)
+{
+    int keep = scroll;
+    reset_layout();
+    parse_html(resp + html_off, (int)html_len);
+    scroll = keep;
+    int max = doc_h > VH ? doc_h - VH : 0;
+    if (scroll > max) scroll = max;
+}
+
+static int img_fetch(int i)
+{
+    u32 info[2] = { 0, 0 };
+    char u[260];
+    scopy(u, pics[i].src, 200);
+    for (int redir = 0; redir < 4; redir++) {
+        char full_url[260];
+        u32 n = 0;
+        if (!starts(u, "https://") && !starts(u, "http://")) { const char *pre = "http://"; for (; n < 7; n++) full_url[n] = pre[n]; }
+        for (u32 k = 0; u[k] && n < 258; k++) full_url[n++] = u[k];
+        full_url[n] = 0;
+        int r = sys5(18, (u32)full_url, (u32)imgdl, IMG_DL, (u32)info, 0);
+        if (r < 0) return 0;
+        u32 code = info[0];
+        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+            char loc[200], dest[200];
+            if (!find_header_in(imgdl, info[1], "location", loc, sizeof(loc))) return 0;
+            resolve(loc, dest);
+            if (!dest[0]) return 0;
+            scopy(u, dest, 200);
+            continue;
+        }
+        if (code != 200) return 0;
+        struct want wt = { right - left, 400, pics[i].pw };
+        int dw, dh;
+        u32 *dst = picpix + pic_used;
+        if (img_decode(imgdl + info[1], (u32)r - info[1], &wt, C_PAGE, dst, PIC_POOL - pic_used, &dw, &dh) != IMG_OK) return 0;
+        pics[i].px = dst; pics[i].dw = (short)dw; pics[i].dh = (short)dh;
+        pic_used += (u32)(dw * dh);
+        return 1;
+    }
+    return 0;
+}
+
+static void load_images(const char *final_status)
+{
+    for (int i = 0; i < npics; i++) {
+        if (pics[i].state) continue;
+        char st[24] = "Imagen ";
+        int n = 7, a1 = i + 1;
+        if (a1 >= 10) st[n++] = (char)('0' + a1 / 10);
+        st[n++] = (char)('0' + a1 % 10); st[n++] = '/';
+        if (npics >= 10) st[n++] = (char)('0' + npics / 10);
+        st[n++] = (char)('0' + npics % 10); st[n] = 0;
+        set_status(st);
+        dibujar();
+        loading = 1;
+        pics[i].state = img_fetch(i) ? 1 : 2;
+        loading = 0;
+        relayout();
+        dibujar();
+    }
+    set_status(final_status);
 }
 
 static void fetch(const char *target, int redirects)
@@ -484,8 +605,10 @@ static void fetch(const char *target, int redirects)
         html = has_html; text = has_text && !has_html;
         if (!has_html && !has_text) { show_error("Este tipo de archivo no se puede mostrar."); return; }
     }
+    npics = 0; pic_used = 0;
     reset_layout();
     scroll = 0; hover_link = -1;
+    is_html_page = html; html_off = body_off; html_len = (u32)r - body_off;
     if (html) parse_html(resp + body_off, (int)(r - body_off));
     else if (text) parse_plain(resp + body_off, (int)(r - body_off));
     char st[80];
@@ -502,6 +625,7 @@ static void fetch(const char *target, int redirects)
     if (full) { const char *t2 = " - página recortada"; for (u32 i = 0; t2[i]; i++) st[q++] = t2[i]; }
     st[q] = 0;
     set_status(st);
+    if (is_html_page && npics) { dibujar(); load_images(st); }
 }
 
 /* ---- dibujo ---- */
@@ -535,7 +659,7 @@ static int link_at(int x, int y)
     int dy = y - TB + scroll;
     for (int i = 0; i < nit; i++) {
         struct item *t = &it[i];
-        if (t->link < 0 || !t->ch) continue;
+        if (t->link < 0 || !t->ch) { if (t->link >= 0 && !t->scale) { int pw, ph; pic_size(t->off, &pw, &ph); if (x >= t->x && x < t->x + pw && dy >= t->y && dy < t->y + ph) return t->link; } continue; }
         int w = t->ch * 8 * t->scale, h = 8 * t->scale + 4;
         if (x >= t->x && x < t->x + w && dy >= t->y && dy < t->y + h) return t->link;
     }
@@ -549,6 +673,20 @@ static void dibujar(void)
         struct item *t = &it[i];
         int sy = t->y - scroll + TB;
         if (sy + 8 * t->scale < TB || sy >= TB + VH) continue;
+        if (!t->scale) {                                                  /* imagen */
+            int pw, ph;
+            struct pic *pc = &pics[t->off];
+            pic_size(t->off, &pw, &ph);
+            if (sy + ph < TB || sy >= TB + VH) continue;
+            if (pc->state == 1) ventana_pixeles(v, t->x, sy, pw, ph, pc->px);
+            else {
+                ventana_rect(v, t->x, sy, pw, ph, C_SOFT);
+                ventana_rect(v, t->x + 1, sy + 1, pw - 2, ph - 2, C_PAGE);
+                ventana_texto(v, t->x + 6, sy + 6, pc->alt[0] ? pc->alt : "imagen", C_SOFT, 1);
+            }
+            if (t->link >= 0 && t->link == hover_link) ventana_rect(v, t->x, sy + ph, pw, 2, 0xD0307A);
+            continue;
+        }
         if (!t->ch) { ventana_rect(v, left, sy, right - left, 2, C_SOFT); continue; }
         ventana_texto(v, t->x, sy, pool + t->off, t->color, t->scale);
         if (t->link >= 0) ventana_rect(v, t->x, sy + 8 * t->scale + 1, t->ch * 8 * t->scale, 1, t->link == hover_link ? 0xD0307A : C_LINK);

@@ -120,11 +120,18 @@ Encima de esto está el navegador (0.19). HTTPS: ver más abajo.
 El icono del globo del dock abre el **Navegador**, un programa de usuario con su propia ventana (`user/navegador.c`):
 
 - Barra de dirección (escribe y Enter), botones Atrás e Inicio, barra de estado que enseña el destino del enlace bajo el ratón.
-- Pinta HTML sencillo: títulos, párrafos, listas, enlaces (clic), negritas, preformateado, líneas, entidades (`&amp;`, `&eacute;`, `&#241;`...) y el título de la página. Ignora `script`, `style` y comentarios. Sin imágenes ni estilos.
+- Pinta HTML sencillo: títulos, párrafos, listas, enlaces (clic), negritas, preformateado, líneas, entidades (`&amp;`, `&eacute;`, `&#241;`...) y el título de la página. Ignora `script`, `style` y comentarios. Imágenes (ver más abajo); sin estilos.
 - Sigue redirecciones (301/302/303/307/308), resuelve enlaces relativos y muestra errores en la propia página.
 - Desplazamiento con flechas arriba/abajo o con la barra de la derecha.
 - Descarga con la llamada **18 `red_http(url, buf, max, &[estado, inicio_cuerpo])`**: espera sin congelar el escritorio (el proceso se duerme mientras llegan los paquetes). Solo hay una operación de red a la vez; si otra la usa, devuelve "ocupada".
 - Funciona con `http://` y `https://` (ver más abajo).
+
+## Imágenes (0.21)
+
+`user/imagen.h` (decodificadores propios, sin librerías) lee **PNG** (todas las profundidades y tipos de color, con transparencia mezclada con el fondo; sin entrelazado) y **JPEG** base (secuencial, Huffman, gris o color, cualquier submuestreo, reinicios; sin progresivo). Las imágenes se reducen al decodificar (promedio por bloques), así que una foto grande cabe. Se comprobó contra PIL: PNG idéntico píxel a píxel; JPEG con ~2/255 de error medio (el reescalado de color es por vecino más cercano).
+El navegador pinta primero el texto con un hueco por imagen (usa `width`/`height` si los hay), descarga hasta 10 imágenes una a una y recompone la página tras cada una. Si una falla o no se entiende, se queda su texto `alt`.
+Nueva llamada **19 `ventana_pixeles(id, x<<16|y, ancho<<16|alto, píxeles)`** (máx. 640x480) y el búfer de `red_http` sube a 512 KB.
+**Límites:** PNG de más de ~1,6 MB descomprimidos y anchos de más de 4096 se descartan; imágenes `data:`, SVG, GIF y WebP no se muestran; máx. 10 por página.
 
 ## HTTPS (0.20)
 

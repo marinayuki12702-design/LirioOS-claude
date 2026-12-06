@@ -438,6 +438,35 @@ jobs:
           convert /tmp/nav1.ppm ../capturas/nav1.png
           convert /tmp/nav2.ppm ../capturas/nav2.png
 
+      - name: Probar imagenes en el navegador (PNG y JPEG)
+        working-directory: kernel
+        run: |
+          mkdir -p /tmp/web4
+          convert -size 240x160 gradient:'#ffb040-#3020a0' -fill '#ffe040' -draw 'circle 120,80 120,30' /tmp/web4/uno.png
+          convert -size 320x200 gradient:'#40d0ff-#8020c0' -fill '#ffffff' -draw 'rectangle 60,40 260,160' -quality 85 /tmp/web4/dos.jpg
+          python3 - <<'PY'
+          open("/tmp/web4/index.html", "w").write("<html><body><h1>Imagenes</h1><p>PNG:</p><img src=uno.png alt=png><p>JPEG:</p><img src=dos.jpg alt=jpeg><p>Fin.</p></body></html>")
+          PY
+          (cd /tmp/web4 && nohup python3 -m http.server 8082 --bind 0.0.0.0 >/tmp/web4.log 2>&1 &)
+          sleep 2
+          (
+            sleep 12
+            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 5
+            for k in 1 0 dot 0 dot 2 dot 2 shift-dot 8 0 8 2 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 15
+            echo "screendump /tmp/img1.ppm"
+            for i in 1 2 3 4 5 6; do echo "sendkey down"; sleep 0.2; done
+            sleep 3
+            echo "screendump /tmp/img2.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          cat /tmp/web4.log
+          grep -q 'GET /uno.png HTTP/1.0" 200' /tmp/web4.log
+          grep -q 'GET /dos.jpg HTTP/1.0" 200' /tmp/web4.log
+          convert /tmp/img1.ppm ../capturas/img1.png
+          convert /tmp/img2.ppm ../capturas/img2.png
+
       - name: Probar HTTPS (TLS 1.2 contra un servidor openssl local)
         working-directory: kernel
         run: |

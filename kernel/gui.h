@@ -1308,6 +1308,21 @@ static void uw_image(int i, s32 x, s32 y, s32 bw, s32 bh, const struct img *im)
     fb = sfb; fb_pitch = sp; fb_w = sw; fb_h = sh;
 }
 
+/* Copia píxeles 0xRRGGBB (ancho w, alto h) a la superficie de la ventana en (x, y), recortando */
+static void uw_pixels(int i, s32 x, s32 y, s32 w, s32 h, const u32 *src)
+{
+    struct uwin *u = &uw[i];
+    for (s32 j = 0; j < h; j++) {
+        s32 dy = y + j;
+        if (dy < 0 || dy >= u->ch) continue;
+        for (s32 k = 0; k < w; k++) {
+            s32 dx = x + k;
+            if (dx < 0 || dx >= u->cw) continue;
+            u->pix[(u32)dy * (u32)u->cw + (u32)dx] = pack(src[(u32)j * (u32)w + (u32)k]);
+        }
+    }
+}
+
 static void uw_event(int i, u32 type, u32 a, u32 b, u32 c)
 {
     struct uwin *u = &uw[i];

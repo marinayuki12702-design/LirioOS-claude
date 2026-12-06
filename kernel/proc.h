@@ -566,6 +566,13 @@ void syscall_handler(struct exc_frame *f)
         f->eax = 0;
         break;
     }
+    case 19: {                                      /* ventana_pixeles(id, x<<16|y, ancho<<16|alto, píxeles 0xRRGGBB) */
+        s32 w = (s16)(f->edx >> 16), h = (s16)(f->edx & 0xFFFF);
+        if (!uw_mine(f->ebx) || w < 1 || h < 1 || w > 640 || h > 480 || !user_range_ok(f->esi, (u32)w * (u32)h * 4)) { f->eax = (u32)-1; break; }
+        uw_pixels((int)f->ebx, (s16)(f->ecx >> 16), (s16)(f->ecx & 0xFFFF), w, h, (const u32 *)f->esi);
+        f->eax = 0;
+        break;
+    }
     case 10: {                                      /* ventana_crear(ancho, alto, titulo) */
         char title[28];
         if (!user_cstr(f->edx, title, sizeof(title))) { f->eax = (u32)-1; break; }

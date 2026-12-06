@@ -782,7 +782,8 @@ static int tcp_rx_hook(u8 *b, u32 max, u32 timeout) { return tcp_read(b, max, ti
 
 /* ---------- Direcciones web ---------- */
 
-#define HTTP_MAX (64u * 1024u)
+#define HTTP_MAX (512u * 1024u)
+#define HTTP_CMD_MAX (64u * 1024u)
 
 /* "[http://|https://]equipo[:puerto][/ruta]" -> equipo, puerto, ruta, cifrado. 0 = bien, 1 = no válida */
 static int net_split_url(const char *u, char *host, u32 hmax, u32 *port, char *path, u32 pmax, int *tls)

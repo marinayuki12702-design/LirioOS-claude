@@ -404,7 +404,7 @@ static void banner(void)
     con_print(" | |   | | '__| |/ _ \\  | | | \\___ \\ \n", ATTR_PROMPT);
     con_print(" | |___| | |  | | (_) | | |_| |___) |\n", ATTR_PROMPT);
     con_print(" |_____|_|_|  |_|\\___/   \\___/|____/ \n\n", ATTR_PROMPT);
-    con_print("LirioOS kernel 0.20 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
+    con_print("LirioOS kernel 0.21 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
 }
 
 /* Escribe 'v' como 8 cifras hexadecimales */
@@ -743,9 +743,9 @@ static void cmd_http(const char *arg)
     int e = net_split_url(arg, host, sizeof(host), &port, path, sizeof(path), &tls);
     if (e) { con_print("http: dirección no válida\n", ATTR_NORMAL); return; }
     if (!net_resolve(host, &ip)) { con_print("http: no se encuentra ese equipo\n", ATTR_NORMAL); return; }
-    u8 *buf = (u8 *)kmalloc(HTTP_MAX);
+    u8 *buf = (u8 *)kmalloc(HTTP_CMD_MAX);
     if (!buf) { con_print("http: no hay memoria\n", ATTR_NORMAL); return; }
-    u32 len, code = http_get(ip, port, host, path, buf, HTTP_MAX, &len, tls);
+    u32 len, code = http_get(ip, port, host, path, buf, HTTP_CMD_MAX, &len, tls);
     if (!code) con_print(http_fail == 2 ? "http: no se pudo establecer la conexión cifrada (TLS)\n" : "http: no se pudo obtener la página\n", ATTR_NORMAL);
     else {
         con_print(tls ? "HTTPS " : "HTTP ", ATTR_SOFT); put_num(code, ATTR_SOFT);
@@ -951,11 +951,11 @@ static void run_command(const char *line)
     } else if (str_eq(cmd, "whoami")) {
         con_print("lirio\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "uname")) {
-        con_print("LirioOS 0.20 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
+        con_print("LirioOS 0.21 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "clear") || str_eq(cmd, "limpiar")) {
         con_clear();
     } else if (str_eq(cmd, "about")) {
-        con_print("LirioOS 0.20 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
+        con_print("LirioOS 0.21 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "reboot") || str_eq(cmd, "reiniciar")) {
         outb(0x64, 0xFE);
     } else if (str_eq(cmd, "halt") || str_eq(cmd, "apagar")) {

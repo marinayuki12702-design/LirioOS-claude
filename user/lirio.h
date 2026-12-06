@@ -52,6 +52,9 @@ static inline void ventana_rect(int v, int x, int y, int w, int h, u32 color)
 { sys5(11, (u32)v, ((u32)x << 16) | ((u32)y & 0xFFFF), ((u32)w << 16) | ((u32)h & 0xFFFF), color, 0); }
 static inline void ventana_texto(int v, int x, int y, const char *t, u32 color, int escala)
 { sys5(12, (u32)v, ((u32)x << 16) | ((u32)y & 0xFFFF), (u32)t, color, (u32)escala); }
+/* Copia píxeles 0xRRGGBB (w x h) a la ventana en (x, y) */
+static inline void ventana_pixeles(int v, int x, int y, int w, int h, const u32 *px)
+{ sys5(19, (u32)v, ((u32)x << 16) | ((u32)y & 0xFFFF), ((u32)w << 16) | ((u32)h & 0xFFFF), (u32)px, 0); }
 static inline void ventana_mostrar(int v) { sys(13, (u32)v, 0, 0); }
 /* Devuelve 1 si hay evento (en *e), 0 si no hay (sin esperar), -1 si la ventana ya no existe */
 static inline int ventana_evento(int v, struct evento *e, int esperar) { return sys5(14, (u32)v, (u32)e, (u32)esperar, 0, 0); }
