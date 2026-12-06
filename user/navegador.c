@@ -87,6 +87,9 @@ static int loading;
 static u32 page_bg = C_PAGE;
 static int page_dark;                                       /* fondo oscuro y la página no fija el color del texto */
 static int nrules, cs_n;
+/* tablas: columnas iguales, una tabla a la vez (las anidadas se aplanan) */
+static int tb_nest, in_table, tb_cols, tb_col, tb_left, tb_right, tb_rowtop, tb_rowbot;
+static const u8 *doc_s; static int doc_n, doc_pos;           /* documento en curso y posición tras la etiqueta actual */
 static int attr(const char *t, int tn, const char *name, char *out, int max);
 
 /* ---- composición del texto ---- */
@@ -100,7 +103,7 @@ static void reset_layout(void)
     nit = 0; pool_n = 0; nlinks = 0; title[0] = 0; full = 0;
     cx = left; cy = 8; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
     hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1; pic_seq = 0; field_seq = 0; form_seq = 0; cur_form = -1;
-    page_bg = C_PAGE; page_dark = 0; nrules = 0; cs_n = 0;
+    page_bg = C_PAGE; page_dark = 0; nrules = 0; cs_n = 0; in_table = 0;
 }
 
 static void newline(void)
@@ -360,6 +363,38 @@ static void pic_size(int p, int *w, int *h)
     if (*h > 400) *h = 400;
 }
 
+static int table_prescan(void)                              /* máximo de celdas por fila de la tabla que empieza en doc_pos */
+{
+    int depth = 0, cells = 0, best = 1, i = doc_pos;
+    while (i < doc_n) {
+        if (doc_s[i] != '<') { i++; continue; }
+        const char *t = (const char *)doc_s + i + 1;
+        int closing = t[0] == '/';
+        if (closing) t++;
+        if (starts(t, "table")) { if (closing) { if (depth == 0) break; depth--; } else depth++; }
+        else if (depth == 0) {
+            if (starts(t, "tr") && !closing) cells = 0;
+            else if ((starts(t, "td") || starts(t, "th")) && !closing) { cells++; if (cells > best) best = cells; }
+        }
+        i++;
+    }
+    return best > 8 ? 8 : best;
+}
+
+static void cell_end(void)
+{
+    if (line_has) newline();
+    if (cy > tb_rowbot) tb_rowbot = cy;
+}
+
+static void row_end(void)
+{
+    cell_end();
+    left = tb_left; right = tb_right;
+    cy = tb_rowbot; cx = left; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
+    tb_col = -1;
+}
+
 /* ---- HTML ---- */
 static int attr(const char *t, int tn, const char *name, char *out, int max)
 {
@@ -481,9 +516,9 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
             cx += sp + w + 4; line_has = 1; need_space = 0;
             if (h + 4 > lh) lh = h + 4;
         }
-    } else if (seq(name, "p") || seq(name, "ul") || seq(name, "ol") || seq(name, "blockquote") || seq(name, "table")) {
+    } else if (seq(name, "p") || seq(name, "ul") || seq(name, "ol") || seq(name, "blockquote")) {
         block_break(8);
-    } else if (seq(name, "div") || seq(name, "tr") || seq(name, "section") || seq(name, "article") || seq(name, "header") ||
+    } else if (seq(name, "div") || (seq(name, "tr") && !in_table) || seq(name, "section") || seq(name, "article") || seq(name, "header") ||
                seq(name, "footer") || seq(name, "nav") || seq(name, "main") || seq(name, "dl") || seq(name, "dt") || seq(name, "dd")) {
         block_break(0);
     } else if (seq(name, "br")) {
@@ -492,6 +527,37 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
         if (!closing) { block_break(2); add_word("*", 1); need_space = 1; }
     } else if (seq(name, "hr")) {
         add_rule();
+    } else if (seq(name, "table") && !closing && !in_table) {
+        block_break(8);
+        if (line_has) newline();
+        tb_cols = table_prescan();
+        tb_left = left; tb_right = right; tb_col = -1;
+        tb_rowtop = tb_rowbot = cy + pending_gap;
+        cy = tb_rowtop; pending_gap = 0;
+        in_table = 1; tb_nest = 0;
+    } else if (seq(name, "table") && in_table && !closing) {
+        tb_nest++; block_break(4);
+    } else if (seq(name, "table") && in_table && closing && tb_nest > 0) {
+        tb_nest--; block_break(4);
+    } else if (seq(name, "table") && closing && in_table) {
+        row_end();
+        in_table = 0;
+        block_break(8);
+    } else if ((seq(name, "tr") || seq(name, "td") || seq(name, "th")) && in_table && tb_nest > 0) {
+        if (seq(name, "tr")) block_break(0); else if (!closing) need_space = 1;
+    } else if (seq(name, "tr") && in_table) {
+        if (!closing) { if (tb_col >= 0 || line_has) row_end(); tb_rowtop = tb_rowbot; cy = tb_rowtop; }
+        else row_end();
+    } else if ((seq(name, "td") || seq(name, "th")) && in_table) {
+        if (!closing) {
+            if (tb_col >= 0) cell_end();
+            tb_col++;
+            if (tb_col >= tb_cols) tb_col = tb_cols - 1;
+            int cw = (tb_right - tb_left) / tb_cols;
+            left = tb_left + tb_col * cw + 4; right = tb_left + (tb_col + 1) * cw - 4;
+            if (right < left + 24) right = left + 24;
+            cx = left; cy = tb_rowtop; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
+        } else cell_end();
     } else if (seq(name, "td") || seq(name, "th")) {
         if (!closing) need_space = 1;
     } else if (seq(name, "a")) {
@@ -574,6 +640,7 @@ static void parse_html(const u8 *s, int n)
                 i = k;
                 continue;
             }
+            doc_s = s; doc_n = n; doc_pos = j + 1;
             tag(t, tn);
             i = j + 1;
             continue;

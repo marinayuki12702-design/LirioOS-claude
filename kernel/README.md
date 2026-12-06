@@ -138,6 +138,10 @@ Nueva llamada **19 `ventana_pixeles(id, x<<16|y, ancho<<16|alto, píxeles)`** (m
 - **Formularios:** `<form action method>` con `<input>` de texto, búsqueda, contraseña (se ve con asteriscos), enviar/botón y ocultos. Clic en un campo para escribir (Enter envía) o clic en el botón. Se envía **solo por GET** (valores codificados con %XX); los formularios `method=post` se envían también como GET y el navegador lo avisa en la barra de estado. Sin casillas, listas desplegables, áreas de texto ni subida de archivos.
 - **CSS básico:** `color` y `background`/`background-color` desde `<style>` (selectores simples: etiqueta, `.clase`, `#id`, listas con coma), desde `style="..."`, `<font color>` y `bgcolor`/`text` de `<body>`. Colores `#rgb`, `#rrggbb`, `rgb()` y unos 24 nombres. Fondo oscuro → texto claro automático. Sin selectores compuestos, márgenes, tamaños, flotados ni `position`.
 
+## Tablas (0.23)
+
+`<table>`, `<tr>`, `<td>`, `<th>`: columnas del mismo ancho (según la fila con más celdas), el texto se parte dentro de la celda y cada fila es tan alta como su celda más alta. Las tablas anidadas se aplanan en la celda. Sin bordes, `colspan`/`rowspan` ni anchos propios.
+
 ## HTTPS (0.20)
 
 `crypto.h` y `tls.h`, escritos desde cero, dan **TLS 1.2** como cliente: intercambio de claves ECDHE con la curva X25519 y cifrado AES-128-GCM (`TLS_ECDHE_RSA/ECDSA_WITH_AES_128_GCM_SHA256`). SHA-256, HMAC, AES, GCM y X25519 están comprobados contra Python (`cryptography`) y el vector oficial de la RFC 7748, y el cliente completo contra servidores `openssl s_server` con certificados RSA y EC (300 KB descargados).

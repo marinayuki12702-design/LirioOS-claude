@@ -476,6 +476,8 @@ jobs:
           <body><h1>Formulario y CSS</h1>
           <p>Texto normal sobre fondo oscuro.</p><p class="rojo">Esto sale en rojo.</p><p id="verde">Esto sale en verde.</p>
           <form action="/buscar" method="get"><p>Buscar: <input name="q" value="lirio os" size="20"> <input type="submit" value="Buscar"></p></form>
+          <table><tr><th>Nombre</th><th>Edad</th><th>Ciudad</th></tr><tr><td>Ana</td><td>30</td><td>Madrid, una ciudad con un nombre largo para partir la linea</td></tr><tr><td>Luis</td><td>41</td><td>Sevilla</td></tr></table>
+          <p>Despues de la tabla.</p>
           </body></html>
           HTML
           (cd /tmp/web5 && nohup python3 -m http.server 8083 --bind 0.0.0.0 >/tmp/web5.log 2>&1 &)
