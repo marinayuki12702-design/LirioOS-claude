@@ -541,13 +541,24 @@ jobs:
           grep -q 'GET /dentro cookie=sesion=xyz789' /tmp/web6.log
           convert /tmp/post1.ppm ../capturas/post1.png
 
-      - name: Probar HTTPS (TLS 1.2 contra un servidor openssl local)
-        working-directory: kernel
+      - name: Probar HTTPS (certificados verificados, contra servidores openssl locales)
         run: |
-          mkdir -p /tmp/web3
-          printf '<html><head><title>Seguro</title></head><body><h1>Conexion cifrada</h1><p>Esta pagina ha llegado por <b>TLS 1.2</b> con ECDHE y AES-GCM.</p></body></html>' > /tmp/web3/index.html
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/web3/k.pem -out /tmp/web3/c.pem -days 2 -subj /CN=localhost 2>/dev/null
+          # Se hace una ISO de PRUEBA aparte con una CA de prueba en el almacén de raíces; la ISO que se publica no la lleva.
+          pip install cryptography certifi
+          mkdir -p /tmp/web3 /tmp/ktest
+          printf '<html><head><title>Seguro</title></head><body><h1>Conexion cifrada</h1><p>Esta pagina ha llegado por <b>TLS 1.2</b> con el certificado verificado.</p></body></html>' > /tmp/web3/index.html
+          cd /tmp/web3
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ca.key -out ca.pem -days 2 -subj /CN=CA-de-prueba-CI -addext basicConstraints=critical,CA:TRUE 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout k.pem -out s.csr -subj /CN=10.0.2.2 2>/dev/null
+          printf 'subjectAltName=IP:10.0.2.2\nbasicConstraints=CA:FALSE\n' > ext.cnf
+          openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out c.pem -days 2 -extfile ext.cnf 2>/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout bad.key -out bad.pem -days 2 -subj /CN=10.0.2.2 -addext subjectAltName=IP:10.0.2.2 2>/dev/null
+          cd $GITHUB_WORKSPACE
+          cp -r kernel/. /tmp/ktest/
+          python3 tools/mkroots.py --extra /tmp/web3/ca.pem --out /tmp/ktest/rootstore.h
+          (cd /tmp/ktest && rm -rf *.o *.bin iso *.iso && make && make iso)
           (cd /tmp/web3 && nohup openssl s_server -accept 8443 -cert c.pem -key k.pem -tls1_2 -www >/tmp/web3.log 2>&1 &)
+          (cd /tmp/web3 && nohup openssl s_server -accept 8444 -cert bad.pem -key bad.key -tls1_2 -www >/tmp/web3b.log 2>&1 &)
           sleep 2
           (
             sleep 12
@@ -559,10 +570,16 @@ jobs:
             for k in h t t p s shift-dot shift-7 shift-7 1 0 dot 0 dot 2 dot 2 shift-dot 8 4 4 3 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
             sleep 25
             echo "screendump /tmp/tls2.ppm"
+            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 5
+            for k in h t t p s shift-dot shift-7 shift-7 1 0 dot 0 dot 2 dot 2 shift-dot 8 4 4 4 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 25
+            echo "screendump /tmp/tls3.ppm"
             echo "quit"
-          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
-          convert /tmp/tls1.ppm ../capturas/tls1.png
-          convert /tmp/tls2.ppm ../capturas/tls2.png
+          ) | qemu-system-i386 -cdrom /tmp/ktest/LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          convert /tmp/tls1.ppm capturas/tls1.png
+          convert /tmp/tls2.ppm capturas/tls2.png
+          convert /tmp/tls3.ppm capturas/tls3.png
 
       - name: Guardar las capturas en el repositorio
         if: always() && github.ref == 'refs/heads/main'

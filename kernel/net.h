@@ -777,6 +777,15 @@ static void net_irq_restore(u32 f) { if (!(f & 0x200)) __asm__ volatile ("cli" :
 #endif
 #include "tls.h"
 
+#ifndef LIRIO_HOST
+static u32 net_today(void)                                          /* fecha del reloj, en días desde 1970 */
+{
+    u32 y, mo, d, h, mi, sc;
+    rtc_now(&y, &mo, &d, &h, &mi, &sc);
+    return days_from_civil((int)y, (int)mo, (int)d);
+}
+#endif
+
 static int tcp_tx_hook(const u8 *d, u32 n) { return tcp_write(d, n); }
 static int tcp_rx_hook(u8 *b, u32 max, u32 timeout) { return tcp_read(b, max, timeout); }
 
@@ -898,7 +907,8 @@ static void net_leave(void) { net_busy = 0; }
 static u8 sys_http_buf[HTTP_MAX];
 
 /* Devuelve los bytes de respuesta (cabeceras y cuerpo) en buf, o un número negativo:
- * -1 argumentos, -2 red ocupada, -3 sin red, -4 dirección no válida, -6 no se encuentra, -7 fallo de conexión, -8 fallo del cifrado (TLS) */
+ * -1 argumentos, -2 red ocupada, -3 sin red, -4 dirección no válida, -6 no se encuentra, -7 fallo de conexión, -8 fallo del cifrado (TLS),
+ * -11..-17 certificado no válido (10 + X_*: 1 ilegible, 2 emisor desconocido, 3 firma, 4 fecha, 5 nombre, 6 no es una CA, 7 algoritmo) */
 static void sys_http(struct exc_frame *f)
 {
     char url[240], host[100], path[160];
@@ -908,8 +918,10 @@ static void sys_http(struct exc_frame *f)
     static char xh[700];
     const u8 *pbody = 0; u32 plen = 0;
     xh[0] = 0;
-    if (f->edi) {                                   /* edi -> [cuerpo POST o 0, largo, cabeceras extra o 0] */
-        if (!user_range_ok(f->edi, 12)) { f->eax = (u32)-1; return; }
+    u32 flags = 0;
+    if (f->edi) {                                   /* edi -> [cuerpo POST o 0, largo, cabeceras extra o 0, indicadores] */
+        if (!user_range_ok(f->edi, 16)) { f->eax = (u32)-1; return; }
+        flags = ((const u32 *)f->edi)[3];
         const u32 *rq = (const u32 *)f->edi;
         if (rq[0]) {
             plen = rq[1];
@@ -925,10 +937,12 @@ static void sys_http(struct exc_frame *f)
     u32 code = 0;
     if (!net_resolve(host, &ip)) f->eax = (u32)-6;
     else {
+        tls_strict = !(flags & 1);                  /* indicador 1: seguir aunque el certificado no se pueda verificar */
         http_post_body = pbody; http_post_len = plen; http_extra_hdrs = xh[0] ? xh : 0;
         code = http_get(ip, port, host, path, sys_http_buf, HTTP_MAX, &len, tls);
         http_post_body = 0; http_post_len = 0; http_extra_hdrs = 0;
-        if (!code) f->eax = (u32)(http_fail == 2 ? -8 : -7);
+        tls_strict = 1;
+        if (!code) f->eax = (u32)(http_fail == 2 ? (tls_fail_reason ? -(10 + (int)tls_fail_reason) : -8) : -7);
     }
     net_leave();
     if (!code) return;
@@ -944,6 +958,9 @@ static void sys_http(struct exc_frame *f)
 static int net_init(void)
 {
     pci_scan();
+#ifndef LIRIO_HOST
+    x509_today = net_today;
+#endif
     if (!e1000_init()) return 0;
     return net_dhcp() ? 2 : 1;
 }

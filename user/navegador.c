@@ -711,6 +711,7 @@ static void resolve(const char *href, char *out)                    /* enlace ->
     char base[100], path[160];
     out[0] = 0;
     if (!href[0] || href[0] == '#' || starts(href, "mailto:") || starts(href, "javascript:")) return;
+    if (starts(href, "lirio-inseguro:")) { scopy(out, href, 200); return; }
     if (starts(href, "https://")) { scopy(out, href, 200); return; }
     if (starts(href, "http://")) { scopy(out, href + 7, 200); return; }
     split_url(url, base, path);
@@ -776,6 +777,32 @@ static void show_error(const char *msg)
     html[n] = 0;
     page_html(html);
     set_status("Error");
+}
+
+static int insecure_next, page_insecure;                       /* continuar aunque el certificado no se verifique */
+
+static void show_cert_error(int reason, const char *target)
+{
+    static char html[700];
+    static const char *why[8] = { "", "El certificado del servidor no se puede leer.",
+        "El certificado lo firma una entidad que LirioOS no conoce, o el servidor no envia la cadena completa.",
+        "La firma del certificado no es valida: podria ser una suplantacion del sitio.",
+        "El certificado ha caducado o aun no es valido (comprueba la fecha del reloj con 'date').",
+        "El certificado no corresponde a este nombre de servidor.",
+        "Un certificado intermedio no es una entidad certificadora.",
+        "El certificado usa un algoritmo de firma que LirioOS no admite." };
+    u32 n = 0;
+    const char *a = "<h2>Conexion no segura</h2><p>No se pudo comprobar la identidad del servidor.</p><p>";
+    for (u32 i = 0; a[i]; i++) html[n++] = a[i];
+    for (u32 i = 0; why[reason & 7][i] && n < 400; i++) html[n++] = why[reason & 7][i];
+    const char *b = "</p><p>Alguien podria estar haciendose pasar por el sitio. Si sabes lo que haces:</p><p><a href=\"lirio-inseguro:";
+    for (u32 i = 0; b[i]; i++) html[n++] = b[i];
+    for (u32 i = 0; target[i] && n < 620; i++) if (target[i] != '"' && target[i] != '<' && target[i] != '>') html[n++] = target[i];
+    const char *c = "\">Continuar de todos modos (inseguro)</a></p>";
+    for (u32 i = 0; c[i]; i++) html[n++] = c[i];
+    html[n] = 0;
+    page_html(html);
+    set_status("Certificado no valido");
 }
 
 static void load(const char *target, int push);
@@ -940,7 +967,8 @@ static void fetch(const char *target, int redirects)
     dibujar();
     static char chdr[480];
     char hostn[48];
-    u32 rq[3] = { 0, 0, 0 };
+    u32 rq[4] = { 0, 0, 0, 0 };
+    page_insecure = insecure_next; rq[3] = (u32)insecure_next; insecure_next = 0;
     url_host(full_url, hostn, sizeof(hostn));
     cookie_header(hostn, chdr, sizeof(chdr));
     if (chdr[0]) rq[2] = (u32)chdr;
@@ -948,6 +976,7 @@ static void fetch(const char *target, int redirects)
     pending_post = 0;                                    /* tras una redirección se vuelve a GET */
     int r = sys5(18, (u32)full_url, (u32)resp, RESP_SZ, (u32)info, (u32)rq);
     loading = 0;
+    if (r <= -11 && r >= -17) { show_cert_error(-r - 10, target); return; }
     if (r < 0) {
         const char *m = r == -2 ? "La red está ocupada con otro programa. Inténtalo de nuevo." :
                         r == -3 ? "No hay conexión de red." :
@@ -995,7 +1024,7 @@ static void fetch(const char *target, int redirects)
     do { dg[dn++] = (char)('0' + cc % 10); cc /= 10; } while (cc);
     while (dn) st[q++] = dg[--dn];
     st[q++] = ')';
-    if (cifrado) { const char *t3 = " - cifrado, sin verificar el certificado"; for (u32 i = 0; t3[i]; i++) st[q++] = t3[i]; }
+    if (cifrado) { const char *t3 = page_insecure ? " - cifrado, SIN verificar el certificado" : " - cifrado y verificado"; for (u32 i = 0; t3[i]; i++) st[q++] = t3[i]; }
     if (full) { const char *t2 = " - página recortada"; for (u32 i = 0; t2[i]; i++) st[q++] = t2[i]; }
     st[q] = 0;
     set_status(st);
@@ -1173,6 +1202,7 @@ static void dibujar(void)
 /* ---- navegación ---- */
 static void load(const char *target, int push)
 {
+    if (starts(target, "lirio-inseguro:")) { target += 15; insecure_next = 1; }
     if (push && url[0] && nhist < 16) { scopy(hist[nhist++], url, 200); }
     else if (push && url[0]) { for (int i = 1; i < 16; i++) scopy(hist[i - 1], hist[i], 200); scopy(hist[15], url, 200); }
     scopy(addr, target, sizeof(addr));

@@ -1,13 +1,16 @@
 /* TLS 1.2 para LirioOS (solo cliente): ECDHE con X25519 y AES-128-GCM, es decir los conjuntos
  *   TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (0xC02F) y TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 (0xC02B).
- * La conexión va CIFRADA y con comprobación de integridad, pero el certificado del servidor NO se verifica todavía
- * (no hay almacén de certificados raíz ni RSA/ECDSA). Por eso protege contra quien solo escucha, no contra quien
- * se hace pasar por el servidor. No hay reanudación de sesión ni renegociación. */
+ * Se verifica el certificado del servidor (cadena hasta una raíz de rootstore.h, fechas, nombre) y la firma del
+ * intercambio de claves. Si algo falla, la conexión se corta (salvo que se pida lo contrario con tls_strict = 0).
+ * No hay reanudación de sesión, renegociación ni revocación de certificados (CRL/OCSP).
+ */
 
 #ifndef LIRIO_TLS_H
 #define LIRIO_TLS_H
 
 #include "crypto.h"
+#include "pubkey.h"
+#include "x509.h"
 
 /* Los cálculos largos (curva 25519) los hace quien incluye este archivo con las interrupciones activas */
 #ifndef TLS_HEAVY_BEGIN
@@ -20,7 +23,7 @@ static int (*tls_tx)(const u8 *d, u32 n);                /* 1 = enviado */
 static int (*tls_rx)(u8 *d, u32 max, u32 timeout);       /* >0 bytes, 0 = cerrado, -1 = se acabó el tiempo */
 
 #define TLS_REC_MAX 16640
-#define TLS_HB_MAX  1200
+#define TLS_HB_MAX  20000
 #define TLS_TIMEOUT 600
 
 static u8 tls_rec[TLS_REC_MAX + 16];
@@ -39,6 +42,13 @@ static struct sha256 tls_hs, tls_hs_snap;
 static u8 tls_master[48], tls_crand[32], tls_srand[32], tls_spub[32];
 static u32 tls_suite;
 static int tls_got_sh, tls_got_ske, tls_got_done, tls_fin_ok, tls_fin_seen;
+static int tls_strict = 1;                              /* 1 = cortar si el certificado no se puede verificar */
+static const char *tls_host_name;
+static int tls_got_cert, tls_sig_ok;
+static u32 tls_cert_err;                                /* 0 = bien; si no, un X_* de x509.h */
+static u32 tls_fail_reason;                             /* por qué se cortó la última conexión (X_*) */
+static struct pubkey tls_leaf;
+static u8 tls_leaf_key[520], tls_leaf_e[8];
 
 /* ensamblador de mensajes de saludo (pueden llegar partidos en varios registros o varios en uno) */
 static u8 tls_hdr[4], tls_hb[TLS_HB_MAX];
@@ -134,9 +144,43 @@ static void tls_on_msg(u32 type, const u8 *b, u32 n)
         tls_suite = ((u32)b[35 + sid] << 8) | b[36 + sid];
         if (b[37 + sid] != 0) return;                                       /* sin compresión */
         if (tls_suite == 0xC02F || tls_suite == 0xC02B) tls_got_sh = 1;
+    } else if (type == 11) {                                                 /* Certificate */
+        tls_got_cert = 1;
+        tls_cert_err = XE_PARSE;
+        if (n < 6 || ((u32)b[0] << 16 | (u32)b[1] << 8 | b[2]) + 3 != n) return;
+        const u8 *der[X509_MAX_CHAIN]; u32 dn[X509_MAX_CHAIN];
+        int cnt = 0;
+        u32 pos = 3;
+        while (pos + 3 <= n && cnt < X509_MAX_CHAIN) {
+            u32 l = (u32)b[pos] << 16 | (u32)b[pos + 1] << 8 | b[pos + 2];
+            pos += 3;
+            if (l > n - pos) return;
+            der[cnt] = b + pos; dn[cnt] = l; cnt++;
+            pos += l;
+        }
+        if (!cnt) return;
+        { TLS_HEAVY_BEGIN
+          tls_cert_err = (u32)x509_verify_chain(der, dn, cnt, tls_host_name);
+          TLS_HEAVY_END }
+        if (x509_cs[0].pk.keyn <= sizeof(tls_leaf_key) && x509_cs[0].pk.en <= sizeof(tls_leaf_e)) {
+            cr_copy(tls_leaf_key, x509_cs[0].pk.key, x509_cs[0].pk.keyn);
+            if (x509_cs[0].pk.en) cr_copy(tls_leaf_e, x509_cs[0].pk.e, x509_cs[0].pk.en);
+            tls_leaf = x509_cs[0].pk; tls_leaf.key = tls_leaf_key; tls_leaf.e = tls_leaf_e;
+        } else tls_leaf.type = KT_NONE;
     } else if (type == 12 && n >= 36 && b[0] == 3 && b[1] == 0 && b[2] == 0x1d && b[3] == 32) {   /* ServerKeyExchange: curva x25519 */
         cr_copy(tls_spub, b + 4, 32);
         tls_got_ske = 1;
+        tls_sig_ok = 0;
+        if (n >= 40) {                                                        /* firma de (random cliente, random servidor, parámetros) */
+            u32 alg = ((u32)b[36] << 8) | b[37], sl = ((u32)b[38] << 8) | b[39];
+            static u8 signed_data[100];
+            cr_copy(signed_data, tls_crand, 32); cr_copy(signed_data + 32, tls_srand, 32); cr_copy(signed_data + 64, b, 36);
+            if (40 + sl == n && tls_got_cert && tls_leaf.type != KT_NONE) {
+                TLS_HEAVY_BEGIN
+                tls_sig_ok = pk_verify_tls(&tls_leaf, alg, signed_data, 100, b + 40, sl);
+                TLS_HEAVY_END
+            }
+        }
     } else if (type == 14) {
         tls_got_done = 1;
     } else if (type == 20 && tls_enc_in) {                                   /* Finished del servidor */
@@ -188,6 +232,7 @@ static int tls_connect(const char *host)
     tls_open = 0;
     tls_cseq_hi = tls_cseq_lo = tls_sseq_hi = tls_sseq_lo = 0;
     tls_got_sh = tls_got_ske = tls_got_done = tls_fin_ok = tls_fin_seen = 0;
+    tls_got_cert = tls_sig_ok = 0; tls_cert_err = 0; tls_fail_reason = 0; tls_leaf.type = KT_NONE; tls_host_name = host;
     tls_hdr_n = 0; tls_app_off = tls_app_n = 0;
     sha256_init(&tls_hs);
     rng_bytes(tls_crand, 32);
@@ -207,8 +252,9 @@ static int tls_connect(const char *host)
     n += tls_put16(ch + n, hl); cr_copy(ch + n, host, hl); n += hl;         /* nombre del servidor (SNI) */
     n += tls_put16(ch + n, 10); n += tls_put16(ch + n, 6); n += tls_put16(ch + n, 4); n += tls_put16(ch + n, 0x001d); n += tls_put16(ch + n, 0x0017);   /* x25519 y (solo para aceptar certificados ECDSA) secp256r1 */
     n += tls_put16(ch + n, 11); n += tls_put16(ch + n, 2); ch[n++] = 1; ch[n++] = 0;
-    n += tls_put16(ch + n, 13); n += tls_put16(ch + n, 8); n += tls_put16(ch + n, 6);
-    n += tls_put16(ch + n, 0x0403); n += tls_put16(ch + n, 0x0804); n += tls_put16(ch + n, 0x0401);
+    n += tls_put16(ch + n, 13); n += tls_put16(ch + n, 16); n += tls_put16(ch + n, 14);
+    n += tls_put16(ch + n, 0x0403); n += tls_put16(ch + n, 0x0503); n += tls_put16(ch + n, 0x0804); n += tls_put16(ch + n, 0x0805);
+    n += tls_put16(ch + n, 0x0806); n += tls_put16(ch + n, 0x0401); n += tls_put16(ch + n, 0x0501);
     n += tls_put16(ch + n, 0xff01); n += tls_put16(ch + n, 1); ch[n++] = 0;
     tls_put16(ch + ext, n - ext - 2);
     if (!tls_send_hs(1, ch, n)) return 0;
@@ -219,6 +265,11 @@ static int tls_connect(const char *host)
         tls_feed(tls_pt, tls_ptn);
     }
     if (!tls_got_sh || !tls_got_ske) return 0;
+    if (tls_strict) {
+        if (!tls_got_cert) { tls_fail_reason = XE_PARSE; return 0; }
+        if (tls_cert_err) { tls_fail_reason = tls_cert_err; return 0; }
+        if (!tls_sig_ok) { tls_fail_reason = XE_SIG; return 0; }
+    }
 
     for (u32 i = 0; i < 32; i++) { base[i] = 0; zero[i] = 0; }
     base[0] = 9;

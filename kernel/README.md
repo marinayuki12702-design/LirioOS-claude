@@ -146,6 +146,12 @@ Nueva llamada **19 `ventana_pixeles(id, x<<16|y, ancho<<16|alto, píxeles)`** (m
 
 La llamada 18 acepta en `edi` un bloque `[cuerpo POST, largo, cabeceras extra]` (todo 0 = GET): el kernel arma `POST` con `Content-Type` y `Content-Length` (máx. 1500 bytes de cuerpo) y añade las cabeceras (cookies). El navegador guarda hasta 16 cookies por equipo (`Set-Cookie`, `Max-Age=0` o valor vacío las borra) y las envía en cada petición a ese mismo equipo. Sin caducidad, dominio, ruta ni atributo `Secure`; las imágenes no envían cookies.
 
+## Certificados verificados (0.25)
+
+`pubkey.h`: SHA-384/512, enteros grandes (Montgomery), RSA (PKCS#1 v1.5 y PSS, 1024–4096 bits) y ECDSA con P-256/P-384. `x509.h`: lector DER, cadena hasta una raíz, fechas (con un día de margen), nombre del servidor (`subjectAltName` DNS con comodín de una etiqueta, o IP) y comprobación de que los intermedios son CA. `rootstore.h` (generado con `tools/mkroots.py` a partir de las raíces de Mozilla, 116 certificados RSA y ECDSA) es el almacén de confianza. TLS además comprueba la **firma del intercambio de claves** con la clave del certificado, así que quien no tenga la clave privada no puede hacerse pasar por el servidor.
+Si algo falla, la conexión se corta y el navegador muestra "Conexión no segura" con la razón y un enlace "Continuar de todos modos (inseguro)" (solo esa petición, sin imágenes). La llamada 18 devuelve -11..-17 (10 + motivo) y acepta un indicador en la 4ª palabra del bloque de `edi`.
+**Límites:** sin revocación (CRL/OCSP), sin restricciones de nombre ni de longitud de camino, claves RSA de 1024–4096 bits, ECDSA solo P-256/P-384, firmas de certificado solo SHA-256/384/512 (nada de SHA-1), y el reloj de la máquina debe estar en hora. Para regenerar el almacén: `pip install cryptography certifi` y `python3 tools/mkroots.py`.
+
 ## HTTPS (0.20)
 
 `crypto.h` y `tls.h`, escritos desde cero, dan **TLS 1.2** como cliente: intercambio de claves ECDHE con la curva X25519 y cifrado AES-128-GCM (`TLS_ECDHE_RSA/ECDSA_WITH_AES_128_GCM_SHA256`). SHA-256, HMAC, AES, GCM y X25519 están comprobados contra Python (`cryptography`) y el vector oficial de la RFC 7748, y el cliente completo contra servidores `openssl s_server` con certificados RSA y EC (300 KB descargados).
