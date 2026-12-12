@@ -570,8 +570,7 @@ jobs:
             for k in h t t p s shift-dot shift-7 shift-7 1 0 dot 0 dot 2 dot 2 shift-dot 8 4 4 3 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
             sleep 25
             echo "screendump /tmp/tls2.ppm"
-            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
-            sleep 5
+            for i in $(seq 1 40); do echo "sendkey backspace"; sleep 0.1; done
             for k in h t t p s shift-dot shift-7 shift-7 1 0 dot 0 dot 2 dot 2 shift-dot 8 4 4 4 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
             sleep 25
             echo "screendump /tmp/tls3.ppm"
