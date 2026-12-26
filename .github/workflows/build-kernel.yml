@@ -541,6 +541,34 @@ jobs:
           grep -q 'GET /dentro cookie=sesion=xyz789' /tmp/web6.log
           convert /tmp/post1.ppm ../capturas/post1.png
 
+      - name: Probar JavaScript en el navegador
+        working-directory: kernel
+        run: |
+          mkdir -p /tmp/web7
+          cat > /tmp/web7/index.html <<'HTML'
+          <html><head><title>JS</title></head><body>
+          <h1>Prueba JavaScript</h1>
+          <p id="a">sin ejecutar</p><p id="b">esperando</p><p id="c"></p>
+          <button id="bt" onclick="document.getElementById('c').textContent='clic'">Pulsar</button>
+          <script>
+          var xs = [1,2,3].map(function(x){ return x*x; });
+          document.getElementById('a').textContent = 'JS funciona: ' + xs.join(',') + ' fib=' + (function f(n){return n<2?n:f(n-1)+f(n-2)})(15);
+          setTimeout(function(){ document.getElementById('b').innerHTML = '<b>temporizador ok</b>'; }, 1500);
+          </script></body></html>
+          HTML
+          (cd /tmp/web7 && nohup python3 -m http.server 8085 >/tmp/web7.log 2>&1 &)
+          sleep 2
+          (
+            sleep 12
+            for k in e j e c u t a r spc n a v e g a d o r ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 5
+            for k in 1 0 dot 0 dot 2 dot 2 shift-dot 8 0 8 5 shift-7 ret; do echo "sendkey $k"; sleep 0.3; done
+            sleep 12
+            echo "screendump /tmp/js1.ppm"
+            echo "quit"
+          ) | qemu-system-i386 -cdrom LirioOS-kernel.iso -boot d -m 256 -vga std -display none -monitor stdio -no-reboot -netdev user,id=n0 -device e1000,netdev=n0
+          convert /tmp/js1.ppm ../capturas/js1.png
+
       - name: Probar HTTPS (certificados verificados, contra servidores openssl locales)
         run: |
           # Se hace una ISO de PRUEBA aparte con una CA de prueba en el almacén de raíces; la ISO que se publica no la lleva.

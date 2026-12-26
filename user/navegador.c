@@ -1,5 +1,7 @@
 #include "lirio.h"
+#define IMG_RAW_MAX (1200u * 1024u)
 #include "imagen.h"
+#include "js.h"
 
 /* Navegador de LirioOS: descarga páginas por HTTP (llamada 18 del sistema) y pinta HTML sencillo:
  * títulos, párrafos, listas, enlaces (clic), negritas, preformateado y entidades. Sin imágenes ni estilos. */
@@ -17,8 +19,8 @@
 #define HREF_SZ   128
 #define RESP_SZ   120000
 #define MAX_PICS  10
-#define PIC_POOL  300000            /* píxeles reservados para todas las imágenes de la página */
-#define IMG_DL    400000
+#define PIC_POOL  170000            /* píxeles reservados para todas las imágenes de la página */
+#define IMG_DL    260000
 
 #define C_PAGE  0xF4EEFF
 #define C_TEXT  0x2B2147
@@ -65,7 +67,7 @@ static u8 imgdl[IMG_DL];
 /* formularios (solo envío por GET) */
 #define MAX_FORMS  6
 #define MAX_FIELDS 24
-struct field { char name[24], value[64]; unsigned char type, form, size; };   /* type: 0 texto, 1 contraseña, 2 enviar, 3 oculto */
+struct field { char name[24], value[64], id[20]; short hid; unsigned char type, form, size; };   /* type: 0 texto, 1 contraseña, 2 enviar, 3 oculto */
 static struct field fields[MAX_FIELDS];
 static char form_action[MAX_FORMS][HREF_SZ];
 static unsigned char form_post[MAX_FORMS];
@@ -91,6 +93,16 @@ static int nrules, cs_n;
 static int tb_nest, in_table, tb_cols, tb_col, tb_left, tb_right, tb_rowtop, tb_rowbot;
 static const u8 *doc_s; static int doc_n, doc_pos;           /* documento en curso y posición tras la etiqueta actual */
 static int attr(const char *t, int tn, const char *name, char *out, int max);
+/* JavaScript: manejadores onclick de la página (se rellenan al componer; ver navjs.h) */
+#define MAX_JSH 40
+#define JSH_SZ 120
+static char jsh_code[MAX_JSH][JSH_SZ];
+static unsigned char jsh_ok[MAX_JSH];
+static int njsh, js_on, tag_skip, jslink_open;
+static short link_hid[MAX_LINKS];
+static char jslink_tag[12];
+static int js_listens(const char *id);
+static int jsh_add(const char *code) { if (njsh >= MAX_JSH) return -1; scopy(jsh_code[njsh], code, JSH_SZ); jsh_ok[njsh] = 0; return njsh++; }
 
 /* ---- composición del texto ---- */
 static int cx, cy, lh, line_has, need_space, pending_gap;
@@ -104,6 +116,7 @@ static void reset_layout(void)
     cx = left; cy = 8; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
     hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1; pic_seq = 0; field_seq = 0; form_seq = 0; cur_form = -1;
     page_bg = C_PAGE; page_dark = 0; nrules = 0; cs_n = 0; in_table = 0;
+    njsh = 0; jslink_open = 0; tag_skip = 0;
 }
 
 static void newline(void)
@@ -462,6 +475,16 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
     name[nn] = 0;
     if (!nn) return;
     if (closing) css_pop(name); else css_open(name, t, tn);
+    int hid = -1;
+    if (!closing) {
+        char oc[JSH_SZ], ib[20];
+        if (attr(t, tn, "onclick", oc, sizeof(oc))) hid = jsh_add(oc);
+        else if (js_on && attr(t, tn, "id", ib, sizeof(ib)) && js_listens(ib)) { oc[0] = '#'; scopy(oc + 1, ib, 20); hid = jsh_add(oc); }
+        if (hid >= 0 && nlinks < MAX_LINKS && !seq(name, "a") && !seq(name, "button") && !seq(name, "input") && !seq(name, "img") && !seq(name, "br") && !seq(name, "hr") &&
+            !seq(name, "body") && !seq(name, "html") && !seq(name, "form") && !seq(name, "select") && !seq(name, "textarea") && !seq(name, "script") && !seq(name, "style")) {
+            hrefs[nlinks][0] = 0; link_hid[nlinks] = (short)hid; cur_link = nlinks++; jslink_open = 1; scopy(jslink_tag, name, 12);
+        }
+    } else if (jslink_open && seq(name, jslink_tag)) { cur_link = -1; jslink_open = 0; }
 
     if (seq(name, "h1")) {
         if (!closing) { block_break(12); hscale = 2; hcolor = C_H1; } else { hscale = 1; hcolor = 0; block_break(8); }
@@ -480,10 +503,22 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
                 form_post[cur_form] = attr(t, tn, "method", tmp, HREF_SZ) && starts(tmp, "post");
             } else cur_form = -1;
         }
-    } else if (seq(name, "input") && !closing) {
+    } else if ((seq(name, "input") || seq(name, "button")) && !closing) {
         char ty[16], nb[12], val[64];
-        int type = 0;
-        if (attr(t, tn, "type", ty, sizeof(ty))) {
+        int type = 0, isbtn = seq(name, "button");
+        char blabel[44]; blabel[0] = 0;
+        if (isbtn) {                                                      /* el texto del botón es su contenido */
+            int p = doc_pos, o = 0, intag = 0;
+            while (p < doc_n) {
+                if (doc_s[p] == '<') { if (starts((const char *)doc_s + p, "</button")) { while (p < doc_n && doc_s[p] != '>') p++; p++; break; } intag = 1; }
+                else if (doc_s[p] == '>' && intag) intag = 0;
+                else if (!intag && o < 40) { if (is_space(doc_s[p])) { if (o && blabel[o - 1] != ' ') blabel[o++] = ' '; } else blabel[o++] = (char)doc_s[p]; }
+                p++;
+            }
+            while (o && blabel[o - 1] == ' ') o--;
+            blabel[o] = 0; tag_skip = p; type = 2;
+        }
+        if (!isbtn && attr(t, tn, "type", ty, sizeof(ty))) {
             if (starts(ty, "password")) type = 1;
             else if (starts(ty, "submit") || starts(ty, "button")) type = 2;
             else if (starts(ty, "hidden")) type = 3;
@@ -496,7 +531,9 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
             fi = nfields++; field_seq = nfields;
             struct field *f = &fields[fi];
             if (!attr(t, tn, "name", f->name, sizeof(f->name))) f->name[0] = 0;
-            if (!attr(t, tn, "value", val, sizeof(val))) val[0] = 0;
+            if (isbtn && blabel[0]) scopy(val, blabel, sizeof(val));
+            else if (!attr(t, tn, "value", val, sizeof(val))) val[0] = 0;
+            if (!attr(t, tn, "id", f->id, sizeof(f->id))) f->id[0] = 0;
             if (type == 2 && !val[0]) scopy(val, "Enviar", sizeof(val));
             scopy(f->value, val, sizeof(f->value));
             f->type = (unsigned char)type; f->form = (unsigned char)(cur_form < 0 ? 255 : cur_form);
@@ -504,6 +541,7 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
             if (attr(t, tn, "size", nb, sizeof(nb))) for (int k = 0; nb[k] >= '0' && nb[k] <= '9'; k++) sz = sz * 10 + nb[k] - '0';
             f->size = (unsigned char)(sz > 60 ? 60 : sz);
         }
+        if (fi >= 0) fields[fi].hid = (short)hid;
         if (fi >= 0 && fields[fi].type != 3) {
             int w, h;
             field_size(fi, &w, &h);
@@ -563,7 +601,8 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
     } else if (seq(name, "a")) {
         if (!closing) {
             char h[HREF_SZ];
-            if (attr(t, tn, "href", h, HREF_SZ) && nlinks < MAX_LINKS) { scopy(hrefs[nlinks], h, HREF_SZ); cur_link = nlinks++; }
+            if (attr(t, tn, "href", h, HREF_SZ) && nlinks < MAX_LINKS) { scopy(hrefs[nlinks], h, HREF_SZ); link_hid[nlinks] = (short)hid; cur_link = nlinks++; }
+            else if (hid >= 0 && nlinks < MAX_LINKS) { hrefs[nlinks][0] = 0; link_hid[nlinks] = (short)hid; cur_link = nlinks++; }
         } else cur_link = -1;
     } else if (seq(name, "b") || seq(name, "strong") || seq(name, "em") || seq(name, "i")) {
         if (!closing) emph++; else if (emph > 0) emph--;
@@ -643,6 +682,8 @@ static void parse_html(const u8 *s, int n)
             doc_s = s; doc_n = n; doc_pos = j + 1;
             tag(t, tn);
             i = j + 1;
+            if (tag_skip > i) { i = tag_skip; }
+            tag_skip = 0;
             continue;
         }
         if (in_pre) {                                          /* preformateado: líneas tal cual */
@@ -690,6 +731,7 @@ static void parse_plain(const u8 *s, int n)
 
 static void page_html(const char *html)
 {
+    js_on = 0;
     npics = 0; pic_used = 0; is_html_page = 0; nfields = 0; nforms = 0; focus = -1;
     reset_layout();
     scroll = 0; hover_link = -1;
@@ -954,6 +996,7 @@ static void store_cookies(const u8 *b, u32 hl, const char *host)
     }
 }
 
+static void js_page_start_fwd(void);
 static void fetch(const char *target, int redirects)
 {
     u32 info[2] = { 0, 0 };
@@ -1012,6 +1055,7 @@ static void fetch(const char *target, int redirects)
     reset_layout();
     scroll = 0; hover_link = -1;
     is_html_page = html; html_off = body_off; html_len = (u32)r - body_off;
+    js_on = 0;
     if (html) parse_html(resp + body_off, (int)(r - body_off));
     else if (text) parse_plain(resp + body_off, (int)(r - body_off));
     char st[80];
@@ -1028,6 +1072,7 @@ static void fetch(const char *target, int redirects)
     if (full) { const char *t2 = " - página recortada"; for (u32 i = 0; t2[i]; i++) st[q++] = t2[i]; }
     st[q] = 0;
     set_status(st);
+    js_page_start_fwd();
     if (is_html_page && npics) { dibujar(); load_images(st); }
 }
 
@@ -1237,6 +1282,9 @@ static void scroll_by(int d)
     if (scroll < 0) scroll = 0;
 }
 
+#include "navjs.h"
+static void js_page_start_fwd(void) { js_page_start(); }
+
 static void tecla(u32 c)
 {
     if (c == '\t' && nfields) {                                   /* Tab: siguiente campo visible */
@@ -1290,14 +1338,22 @@ static void clic(int x, int y)
         if (y < ty) scroll_by(-VH + 32); else if (y >= ty + th) scroll_by(VH - 32);
     } else if (field_at(x, y) >= 0) {
         int fi = field_at(x, y);
-        if (fields[fi].type == 2) { focus = fi; enviar_form(fi); } else focus = fi;
+        if (fields[fi].type == 2) {
+            focus = fi;
+            int pv = fields[fi].hid >= 0 ? run_hid(fields[fi].hid) : 0;
+            if (!pv && fields[fi].form != 255) enviar_form(fi);
+        } else focus = fi;
     } else {
         focus = -1;
         int l = link_at(x, y);
         if (l >= 0) {
-            char dest[200];
-            resolve(hrefs[l], dest);
-            if (dest[0]) load(dest, 1);
+            char dest[200], hr[HREF_SZ];
+            scopy(hr, hrefs[l], HREF_SZ);
+            int pv = link_hid[l] >= 0 ? run_hid(link_hid[l]) : 0;
+            if (!pv && hr[0] && hr[0] != '#') {
+                if (starts(hr, "javascript:")) run_code(hr + 11);
+                else { resolve(hr, dest); if (dest[0]) load(dest, 1); }
+            }
         }
     }
 }
@@ -1311,7 +1367,14 @@ __attribute__((section(".text.start"))) void _start(void)
 
     struct evento e;
     for (;;) {
-        if (ventana_evento(v, &e, 1) < 0) salir(0);
+        int busy = timers_pending();
+        int got = ventana_evento(v, &e, busy ? 0 : 1);
+        if (got < 0) salir(0);
+        if (got == 0) {                                      /* sin eventos: toca atender temporizadores */
+            if (run_timers()) dibujar();
+            dormir(1);
+            continue;
+        }
         do {
             if (e.tipo == 1) tecla(e.a);
             else if (e.tipo == 2) {

@@ -181,3 +181,9 @@ Para probar el disco: en Almacenamiento añade un **disco duro** nuevo (VDI, uno
 1. Más aplicaciones reales (el explorador, el visor de imágenes y el editor ya existen): reproductor, ajustes.
 2. Mover las apps del escritorio (explorador, visor, editor) a programas de usuario con ventana, y más llamadas al sistema (texto en cualquier tamaño, imágenes, portapapeles).
 3. Más adelante, y mucho más grande: TCP/HTTP y navegador sobre la red, audio, USB (cámara) y compatibilidad con programas de Linux.
+
+## JavaScript (0.26)
+Motor propio en `user/js.h` (sin librerías; probado contra Node): var/let/const, funciones, flechas, closures, objetos, arrays, plantillas, spread,
+destructuración, try/catch/finally, switch, bucles, `?.`/`??`, Math, JSON, String/Array/Object. Sin clases, async/promesas, regex, getters/setters.
+El navegador (`user/navjs.h`) ejecuta `<script>` (en línea y `src`), `document.getElementById/querySelector`, `textContent`/`innerHTML`/`value`,
+`onclick` y `addEventListener('click')`, `<button>`, `setTimeout/setInterval`, `alert/confirm`, `document.write`, `location`. El DOM es el propio HTML editado.
