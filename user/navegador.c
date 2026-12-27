@@ -102,6 +102,10 @@ static int njsh, js_on, tag_skip, jslink_open;
 static short link_hid[MAX_LINKS];
 static char jslink_tag[12];
 static int js_listens(const char *id);
+/* anclas (#id / name=): posición vertical de cada una en la página */
+#define MAX_ANCH 48
+static char anch_id[MAX_ANCH][20];
+static int anch_y[MAX_ANCH], nanch;
 static int jsh_add(const char *code) { if (njsh >= MAX_JSH) return -1; scopy(jsh_code[njsh], code, JSH_SZ); jsh_ok[njsh] = 0; return njsh++; }
 
 /* ---- composición del texto ---- */
@@ -116,7 +120,7 @@ static void reset_layout(void)
     cx = left; cy = 8; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
     hscale = 1; hcolor = 0; emph = 0; in_pre = 0; in_title = 0; cur_link = -1; pic_seq = 0; field_seq = 0; form_seq = 0; cur_form = -1;
     page_bg = C_PAGE; page_dark = 0; nrules = 0; cs_n = 0; in_table = 0;
-    njsh = 0; jslink_open = 0; tag_skip = 0;
+    njsh = 0; jslink_open = 0; tag_skip = 0; nanch = 0;
 }
 
 static void newline(void)
@@ -476,6 +480,13 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
     if (!nn) return;
     if (closing) css_pop(name); else css_open(name, t, tn);
     int hid = -1;
+    if (!closing && nanch < MAX_ANCH) {
+        char ai[20];
+        if (attr(t, tn, "id", ai, sizeof(ai)) || (seq(name, "a") && attr(t, tn, "name", ai, sizeof(ai)))) {
+            scopy(anch_id[nanch], ai, 20);
+            anch_y[nanch++] = (line_has ? cy : cy + pending_gap) - 4;
+        }
+    }
     if (!closing) {
         char oc[JSH_SZ], ib[20];
         if (attr(t, tn, "onclick", oc, sizeof(oc))) hid = jsh_add(oc);
@@ -825,6 +836,7 @@ static int insecure_next, page_insecure;                       /* continuar aunq
 
 static void show_cert_error(int reason, const char *target)
 {
+    scopy(url, target, sizeof(url));
     static char html[700];
     static const char *why[8] = { "", "El certificado del servidor no se puede leer.",
         "El certificado lo firma una entidad que LirioOS no conoce, o el servidor no envia la cadena completa.",
@@ -1350,7 +1362,17 @@ static void clic(int x, int y)
             char dest[200], hr[HREF_SZ];
             scopy(hr, hrefs[l], HREF_SZ);
             int pv = link_hid[l] >= 0 ? run_hid(link_hid[l]) : 0;
-            if (!pv && hr[0] && hr[0] != '#') {
+            const char *hash = 0;
+            if (hr[0] == '#') hash = hr + 1;
+            else {
+                int hp = -1;
+                for (int k = 0; hr[k]; k++) if (hr[k] == '#') { hp = k; break; }
+                if (hp > 0 && !starts(hr, "javascript:")) { resolve(hr, dest); for (int k = 0; dest[k]; k++) if (dest[k] == '#') dest[k] = 0; if (seq(dest, url)) hash = hr + hp + 1; }
+            }
+            if (!pv && hash) {
+                if (!*hash) scroll_by(-doc_h);
+                for (int k = 0; k < nanch; k++) if (seq(anch_id[k], hash)) { scroll = 0; scroll_by(anch_y[k] < 0 ? 0 : anch_y[k]); break; }
+            } else if (!pv && hr[0]) {
                 if (starts(hr, "javascript:")) run_code(hr + 11);
                 else { resolve(hr, dest); if (dest[0]) load(dest, 1); }
             }

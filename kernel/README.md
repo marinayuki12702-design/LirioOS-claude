@@ -187,3 +187,6 @@ Motor propio en `user/js.h` (sin librerías; probado contra Node): var/let/const
 destructuración, try/catch/finally, switch, bucles, `?.`/`??`, Math, JSON, String/Array/Object. Sin clases, async/promesas, regex, getters/setters.
 El navegador (`user/navjs.h`) ejecuta `<script>` (en línea y `src`), `document.getElementById/querySelector`, `textContent`/`innerHTML`/`value`,
 `onclick` y `addEventListener('click')`, `<button>`, `setTimeout/setInterval`, `alert/confirm`, `document.write`, `location`. El DOM es el propio HTML editado.
+
+## Navegador: anclas (0.26)
+Los enlaces `#id` (y `pagina#id`) desplazan la página hasta el elemento con ese `id`/`name`; `#` vuelve arriba. La página de error de certificado ya muestra la dirección intentada en la barra.
