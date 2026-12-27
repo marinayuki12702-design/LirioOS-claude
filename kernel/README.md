@@ -193,3 +193,6 @@ Los enlaces `#id` (y `pagina#id`) desplazan la página hasta el elemento con ese
 
 ## Navegador: bordes de tabla (0.26)
 `<table border=1>` dibuja el borde de cada celda.
+
+## Navegador: pestañas (0.26)
+Hasta 4 pestañas: casillas `1 2 3 +` abajo a la derecha. Cada pestaña recuerda su dirección y su desplazamiento; al cambiar se vuelve a cargar la página.

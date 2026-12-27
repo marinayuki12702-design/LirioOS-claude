@@ -1099,6 +1099,9 @@ static void fetch(const char *target, int redirects)
 }
 
 /* ---- dibujo ---- */
+#define MAX_TABS 4
+static char tab_url[MAX_TABS][200];
+static int tab_scroll[MAX_TABS], ntabs = 1, curtab;
 static int pressed;
 
 static void boton(int x, int w, const char *t, int hot)
@@ -1269,7 +1272,17 @@ static void dibujar(void)
     ventana_rect(v, 0, CH - SB, CW, SB, C_BAR);
     const char *msg = status;
     if (hover_link >= 0) msg = hrefs[hover_link];
-    ventana_texto(v, 8, CH - SB + 6, msg, 0xE8DEFF, 1);
+    char sm[48]; scopy(sm, msg, 48);
+    ventana_texto(v, 8, CH - SB + 6, sm, 0xE8DEFF, 1);
+    {
+        int n = ntabs + (ntabs < MAX_TABS ? 1 : 0), x0 = CW - 26 * n - 4;
+        ventana_rect(v, x0 - 4, CH - SB, CW - x0 + 4, SB, C_BAR);
+        for (int i = 0; i < n; i++) {
+            char lb[2] = { (char)(i < ntabs ? '1' + i : '+'), 0 };
+            ventana_rect(v, x0 + 26 * i + 1, CH - SB + 2, 24, SB - 4, i == curtab ? C_H1 : C_BTN);
+            ventana_texto(v, x0 + 26 * i + 8, CH - SB + 6, lb, 0xFFFFFF, 1);
+        }
+    }
     ventana_mostrar(v);
 }
 
@@ -1284,6 +1297,34 @@ static void load(const char *target, int push)
     fetch(target, 0);
     scopy(addr, url, sizeof(addr));
     alen = (int)largo(addr);
+}
+
+/* pestañas: cada una recuerda su dirección y su desplazamiento; al cambiar se vuelve a cargar la página */
+static void go_home(void);
+static void scroll_by(int d);
+static void tab_save(void) { scopy(tab_url[curtab], url, 200); tab_scroll[curtab] = scroll; }
+static void tab_switch(int i)
+{
+    if (i == curtab || i < 0 || i >= ntabs) return;
+    tab_save();
+    curtab = i;
+    if (tab_url[i][0]) { char t[200]; scopy(t, tab_url[i], 200); int sc = tab_scroll[i]; load(t, 0); scroll = 0; scroll_by(sc); }
+    else go_home();
+}
+static void tab_new(void)
+{
+    if (ntabs >= MAX_TABS) return;
+    tab_save();
+    curtab = ntabs++; tab_url[curtab][0] = 0; tab_scroll[curtab] = 0;
+    go_home();
+}
+static int tab_at(int x, int y)          /* casilla de pestaña bajo (x, y): 0..n-1, n = "+", -1 nada */
+{
+    if (y < CH - SB) return -1;
+    int n = ntabs + (ntabs < MAX_TABS ? 1 : 0);
+    int x0 = CW - 26 * n - 4;
+    if (x < x0 || x >= x0 + 26 * n) return -1;
+    return (x - x0) / 26;
 }
 
 static void go_home(void)
@@ -1357,6 +1398,8 @@ static void tecla(u32 c)
 static void clic(int x, int y)
 {
     int t = target_at(x, y);
+    int ta = tab_at(x, y);
+    if (ta >= 0) { if (ta >= ntabs) tab_new(); else tab_switch(ta); return; }
     if (t == H_BACK) go_back();
     else if (t == H_HOME) { if (url[0] && nhist < 16) scopy(hist[nhist++], url, 200); go_home(); }
     else if (t == H_GO) { if (alen) load(addr, 1); }
