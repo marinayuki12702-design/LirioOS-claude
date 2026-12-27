@@ -404,7 +404,7 @@ static void banner(void)
     con_print(" | |   | | '__| |/ _ \\  | | | \\___ \\ \n", ATTR_PROMPT);
     con_print(" | |___| | |  | | (_) | | |_| |___) |\n", ATTR_PROMPT);
     con_print(" |_____|_|_|  |_|\\___/   \\___/|____/ \n\n", ATTR_PROMPT);
-    con_print("LirioOS kernel 0.27 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
+    con_print("LirioOS kernel 0.28 - escribe 'ayuda' para ver los comandos\n\n", ATTR_SOFT);
 }
 
 /* Escribe 'v' como 8 cifras hexadecimales */
@@ -515,6 +515,7 @@ static void cmd_disk_edit(const char *cmd, const char *arg)
 
 #include "proc.h"
 #include "net.h"
+#include "audio.h"
 
 /* ---------- Interrupciones y temporizador ---------- */
 
@@ -679,6 +680,44 @@ static void cmd_red(void)
     put_num(net_tx_count, ATTR_NORMAL); con_print(" enviados\n", ATTR_NORMAL);
 }
 
+/* reproducir archivo.wav : PCM de 8 o 16 bits, mono o estéreo, cualquier frecuencia (hasta ~20 s) */
+static void cmd_reproducir(const char *arg)
+{
+    static u8 *raw; static s16 *out;
+    char full[PATH_MAX];
+    if (!arg[0]) { con_print("uso: reproducir /disco/archivo.wav\n", ATTR_NORMAL); return; }
+    if (!ac_ok && !audio_init()) { con_print("No hay tarjeta de sonido AC'97\n", ATTR_NORMAL); return; }
+    if (!path_resolve(arg, full) || !is_disk(full)) { con_print("Indica un archivo del disco (ruta /disco/...)\n", ATTR_NORMAL); return; }
+    if (!raw) { raw = (u8 *)pmm_alloc_run(AC_BUF_BYTES / PAGE_SIZE); out = (s16 *)pmm_alloc_run(AC_BUF_BYTES / PAGE_SIZE); }
+    if (!raw || !out) { con_print("Sin memoria para el sonido\n", ATTR_NORMAL); return; }
+    u32 len = 0;
+    if (!fat_read_file(disk_rel(full), raw, AC_BUF_BYTES, &len) || len < 44) { con_print("No pude leer el archivo\n", ATTR_NORMAL); return; }
+    if (!(raw[0] == 'R' && raw[1] == 'I' && raw[2] == 'F' && raw[3] == 'F' && raw[8] == 'W' && raw[9] == 'A' && raw[10] == 'V' && raw[11] == 'E')) { con_print("No es un WAV\n", ATTR_NORMAL); return; }
+    u32 pos = 12, ch = 0, rate = 0, bits = 0, fmt = 0, dpos = 0, dlen = 0;
+    while (pos + 8 <= len) {
+        u32 sz = rd32(raw + pos + 4);
+        if (raw[pos] == 'f' && raw[pos + 1] == 'm' && raw[pos + 2] == 't') { fmt = raw[pos + 8] | (raw[pos + 9] << 8); ch = raw[pos + 10] | (raw[pos + 11] << 8); rate = rd32(raw + pos + 12); bits = raw[pos + 22] | (raw[pos + 23] << 8); }
+        else if (raw[pos] == 'd' && raw[pos + 1] == 'a' && raw[pos + 2] == 't' && raw[pos + 3] == 'a') { dpos = pos + 8; dlen = sz; break; }
+        pos += 8 + sz + (sz & 1);
+    }
+    if (fmt != 1 || (bits != 8 && bits != 16) || (ch != 1 && ch != 2) || !rate || !dpos) { con_print("Solo se admite WAV PCM de 8/16 bits, mono o estéreo\n", ATTR_NORMAL); return; }
+    if (dpos + dlen > len) dlen = len - dpos;
+    u32 bpf = ch * bits / 8, nin = dlen / bpf;
+    u32 nout = nin / rate * AC_RATE + (nin % rate) * AC_RATE / rate;
+    if (nout > AC_BUF_BYTES / 4) nout = AC_BUF_BYTES / 4;
+    for (u32 i = 0; i < nout; i++) {
+        u32 si = (u32)(i / AC_RATE) * rate + (i % AC_RATE) * rate / AC_RATE;
+        if (si >= nin) si = nin - 1;
+        const u8 *p = raw + dpos + si * bpf;
+        s16 l, r;
+        if (bits == 16) { l = (s16)(p[0] | (p[1] << 8)); r = ch == 2 ? (s16)(p[2] | (p[3] << 8)) : l; }
+        else { l = (s16)((p[0] - 128) << 8); r = ch == 2 ? (s16)((p[1] - 128) << 8) : l; }
+        out[i * 2] = l; out[i * 2 + 1] = r;
+    }
+    audio_play(out, nout);
+    con_print("Reproduciendo ", ATTR_NORMAL); put_num(nout / AC_RATE, ATTR_NORMAL); con_print(" s...\n", ATTR_NORMAL);
+}
+
 static void cmd_pci(void)
 {
     con_print("Dispositivos PCI:\n", ATTR_SOFT);
@@ -775,7 +814,7 @@ static void cmd_matar(const char *arg)
 
 static const char *const known_cmds[] = {
     "ayuda", "help", "ls", "cd", "pwd", "cat", "echo", "limpiar", "clear", "about", "uname",
-    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "red", "pci", "ping", "resolver", "dhcp", "http", "explorador", "reiniciar", "reboot", "apagar", "halt",
+    "whoami", "date", "fecha", "uptime", "mem", "disco", "formatear", "rm", "mkdir", "ejecutar", "programas", "ps", "matar", "red", "pci", "sonido", "reproducir", "ping", "resolver", "dhcp", "http", "explorador", "reiniciar", "reboot", "apagar", "halt",
 };
 #define KNOWN_COUNT (sizeof(known_cmds) / sizeof(known_cmds[0]))
 
@@ -917,6 +956,20 @@ static void run_command(const char *line)
         cmd_red();
     } else if (str_eq(cmd, "pci")) {
         cmd_pci();
+    } else if (str_eq(cmd, "reproducir")) {
+        cmd_reproducir(arg);
+    } else if (str_eq(cmd, "sonido")) {
+        if (!ac_ok && !audio_init()) con_print("No hay tarjeta de sonido AC'97 (en VirtualBox: Audio > controlador 'ICH AC97')\n", ATTR_NORMAL);
+        else {
+            static s16 tono[AC_RATE * 2 * 2];
+            for (u32 i = 0; i < AC_RATE * 2; i++) {
+                u32 ph = (i * 440u % AC_RATE) * 65536u / AC_RATE;
+                s16 m = audio_sin(ph) / 3;
+                tono[i * 2] = m; tono[i * 2 + 1] = m;
+            }
+            audio_play(tono, AC_RATE * 2);
+            con_print("Sonando un la (440 Hz) durante 2 segundos...\n", ATTR_NORMAL);
+        }
     } else if (str_eq(cmd, "dhcp")) {
         if (net_enter(0)) { cmd_dhcp(); net_leave(); } else con_print("La red está ocupada con otro programa\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "resolver")) {
@@ -951,11 +1004,11 @@ static void run_command(const char *line)
     } else if (str_eq(cmd, "whoami")) {
         con_print("lirio\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "uname")) {
-        con_print("LirioOS 0.27 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
+        con_print("LirioOS 0.28 - kernel propio, x86 de 32 bits\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "clear") || str_eq(cmd, "limpiar")) {
         con_clear();
     } else if (str_eq(cmd, "about")) {
-        con_print("LirioOS 0.27 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
+        con_print("LirioOS 0.28 - kernel propio en C, modo gráfico, ratón, ventanas y sistema de archivos en memoria.\n", ATTR_NORMAL);
     } else if (str_eq(cmd, "reboot") || str_eq(cmd, "reiniciar")) {
         outb(0x64, 0xFE);
     } else if (str_eq(cmd, "halt") || str_eq(cmd, "apagar")) {

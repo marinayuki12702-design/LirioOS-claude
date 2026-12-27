@@ -203,3 +203,6 @@ El botón `Gd` (abajo a la derecha) guarda el HTML de la página en `/disco/pagi
 ## TLS 1.3 (0.27)
 Además de TLS 1.2, el navegador negocia TLS 1.3 (TLS_AES_128_GCM_SHA256, x25519). Se verifica la cadena de certificados y el CertificateVerify (RSA-PSS o ECDSA) igual que antes.
 Sin HelloRetryRequest, sin ChaCha20 ni AES-256, sin reanudación de sesión, sin KeyUpdate (si el servidor lo pide, la conexión se cierra).
+
+## Sonido (0.28)
+Controlador Intel AC'97 (`kernel/audio.h`): comandos `sonido` (tono de 440 Hz) y `reproducir /disco/x.wav` (WAV PCM 8/16 bits, mono/estéreo, remuestreado a 48 kHz). En VirtualBox hay que elegir el controlador de audio "ICH AC97". Verificado en QEMU capturando la salida.

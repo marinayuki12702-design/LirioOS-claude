@@ -39,6 +39,18 @@ static inline void outl(u16 port, u32 val)
     __asm__ volatile ("outl %0, %1" : : "a"(val), "Nd"(port));
 }
 
+static inline u16 inw(u16 port)
+{
+    u16 r;
+    __asm__ volatile ("inw %1, %0" : "=a"(r) : "Nd"(port));
+    return r;
+}
+
+static inline void outw(u16 port, u16 val)
+{
+    __asm__ volatile ("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+
 #endif
 
 /* Lee/escribe 'count' palabras de 16 bits desde/hacia un puerto (lo usa el disco) */
