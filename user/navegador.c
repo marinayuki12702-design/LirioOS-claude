@@ -1272,11 +1272,13 @@ static void dibujar(void)
     ventana_rect(v, 0, CH - SB, CW, SB, C_BAR);
     const char *msg = status;
     if (hover_link >= 0) msg = hrefs[hover_link];
-    char sm[48]; scopy(sm, msg, 48);
+    char sm[40]; scopy(sm, msg, 40);
     ventana_texto(v, 8, CH - SB + 6, sm, 0xE8DEFF, 1);
     {
         int n = ntabs + (ntabs < MAX_TABS ? 1 : 0), x0 = CW - 26 * n - 4;
-        ventana_rect(v, x0 - 4, CH - SB, CW - x0 + 4, SB, C_BAR);
+        ventana_rect(v, x0 - 34, CH - SB, CW - x0 + 34, SB, C_BAR);
+        ventana_rect(v, x0 - 30, CH - SB + 2, 26, SB - 4, C_BTN);
+        ventana_texto(v, x0 - 26, CH - SB + 6, "Gd", 0xFFFFFF, 1);
         for (int i = 0; i < n; i++) {
             char lb[2] = { (char)(i < ntabs ? '1' + i : '+'), 0 };
             ventana_rect(v, x0 + 26 * i + 1, CH - SB + 2, 24, SB - 4, i == curtab ? C_H1 : C_BTN);
@@ -1318,11 +1320,22 @@ static void tab_new(void)
     curtab = ntabs++; tab_url[curtab][0] = 0; tab_scroll[curtab] = 0;
     go_home();
 }
+static int save_n;
+static void guardar_pagina(void)
+{
+    if (!is_html_page || !html_len) { set_status("No hay pagina que guardar"); return; }
+    char nm[40] = "/disco/pagina0.html";
+    nm[13] = (char)('0' + (save_n % 10));
+    int r = escribir_archivo(nm, resp + html_off, html_len);
+    if (r == 0) { char m[60] = "Guardada en "; scopy(m + 12, nm, 40); set_status(m); save_n++; }
+    else set_status("No se pudo guardar (hace falta un disco con formato)");
+}
 static int tab_at(int x, int y)          /* casilla de pestaña bajo (x, y): 0..n-1, n = "+", -1 nada */
 {
     if (y < CH - SB) return -1;
     int n = ntabs + (ntabs < MAX_TABS ? 1 : 0);
     int x0 = CW - 26 * n - 4;
+    if (x >= x0 - 30 && x < x0 - 4) return 100;
     if (x < x0 || x >= x0 + 26 * n) return -1;
     return (x - x0) / 26;
 }
@@ -1399,6 +1412,7 @@ static void clic(int x, int y)
 {
     int t = target_at(x, y);
     int ta = tab_at(x, y);
+    if (ta == 100) { guardar_pagina(); return; }
     if (ta >= 0) { if (ta >= ntabs) tab_new(); else tab_switch(ta); return; }
     if (t == H_BACK) go_back();
     else if (t == H_HOME) { if (url[0] && nhist < 16) scopy(hist[nhist++], url, 200); go_home(); }

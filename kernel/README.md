@@ -196,3 +196,6 @@ Los enlaces `#id` (y `pagina#id`) desplazan la página hasta el elemento con ese
 
 ## Navegador: pestañas (0.26)
 Hasta 4 pestañas: casillas `1 2 3 +` abajo a la derecha. Cada pestaña recuerda su dirección y su desplazamiento; al cambiar se vuelve a cargar la página.
+
+## Navegador: guardar páginas (0.26)
+El botón `Gd` (abajo a la derecha) guarda el HTML de la página en `/disco/paginaN.html` (hace falta un disco con formato).
