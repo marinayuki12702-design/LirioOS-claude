@@ -190,3 +190,6 @@ El navegador (`user/navjs.h`) ejecuta `<script>` (en línea y `src`), `document.
 
 ## Navegador: anclas (0.26)
 Los enlaces `#id` (y `pagina#id`) desplazan la página hasta el elemento con ese `id`/`name`; `#` vuelve arriba. La página de error de certificado ya muestra la dirección intentada en la barra.
+
+## Navegador: bordes de tabla (0.26)
+`<table border=1>` dibuja el borde de cada celda.

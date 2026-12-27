@@ -90,7 +90,7 @@ static u32 page_bg = C_PAGE;
 static int page_dark;                                       /* fondo oscuro y la página no fija el color del texto */
 static int nrules, cs_n;
 /* tablas: columnas iguales, una tabla a la vez (las anidadas se aplanan) */
-static int tb_nest, in_table, tb_cols, tb_col, tb_left, tb_right, tb_rowtop, tb_rowbot;
+static int tb_border, tb_nest, in_table, tb_cols, tb_col, tb_left, tb_right, tb_rowtop, tb_rowbot;
 static const u8 *doc_s; static int doc_n, doc_pos;           /* documento en curso y posición tras la etiqueta actual */
 static int attr(const char *t, int tn, const char *name, char *out, int max);
 /* JavaScript: manejadores onclick de la página (se rellenan al componer; ver navjs.h) */
@@ -404,9 +404,18 @@ static void cell_end(void)
     if (cy > tb_rowbot) tb_rowbot = cy;
 }
 
+static void put_item(int x, int y, const char *s, int bytes, int chars, int scale, int link, u32 color);
 static void row_end(void)
 {
     cell_end();
+    if (tb_border && tb_col >= 0 && tb_rowbot > tb_rowtop && tb_cols > 0) {
+        int cw = (tb_right - tb_left) / tb_cols;
+        for (int c = 0; c <= tb_col && c < tb_cols; c++) {
+            int before = nit;
+            put_item(tb_left + c * cw, tb_rowtop, "", 0, 0, 254, -1, (u32)(tb_rowbot - tb_rowtop));
+            if (nit > before) it[nit - 1].off = (unsigned short)cw;
+        }
+    }
     left = tb_left; right = tb_right;
     cy = tb_rowbot; cx = left; lh = 0; line_has = 0; need_space = 0; pending_gap = 0;
     tb_col = -1;
@@ -580,6 +589,7 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
         block_break(8);
         if (line_has) newline();
         tb_cols = table_prescan();
+        { char bv[8]; tb_border = attr(t, tn, "border", bv, sizeof bv) && bv[0] != '0'; }
         tb_left = left; tb_right = right; tb_col = -1;
         tb_rowtop = tb_rowbot = cy + pending_gap;
         cy = tb_rowtop; pending_gap = 0;
@@ -1187,6 +1197,13 @@ static void dibujar(void)
     for (int i = 0; i < nit; i++) {
         struct item *t = &it[i];
         int sy = t->y - scroll + TB;
+        if (t->scale == 254) {                                            /* borde de celda */
+            int bw = t->off, bh = (int)t->color;
+            if (sy + bh < TB || sy >= TB + VH) continue;
+            ventana_rect(v, t->x, sy, bw, 1, C_SOFT); ventana_rect(v, t->x, sy + bh - 1, bw, 1, C_SOFT);
+            ventana_rect(v, t->x, sy, 1, bh, C_SOFT); ventana_rect(v, t->x + bw - 1, sy, 1, bh, C_SOFT);
+            continue;
+        }
         if (t->scale && t->scale != 255 && (sy + 8 * t->scale < TB || sy >= TB + VH)) continue;
         if (t->scale == 255) {                                            /* campo de formulario */
             int fw, fh;
