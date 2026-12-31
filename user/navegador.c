@@ -619,6 +619,14 @@ static void tag(const char *t, int tn)                    /* t = contenido entre
         } else cell_end();
     } else if (seq(name, "td") || seq(name, "th")) {
         if (!closing) need_space = 1;
+    } else if ((seq(name, "audio") || seq(name, "video") || seq(name, "source")) && !closing) {
+        char sv[HREF_SZ];
+        if (attr(t, tn, "src", sv, HREF_SZ) && nlinks < MAX_LINKS) {      /* medios: un enlace que descarga y reproduce */
+            int save = cur_link;
+            scopy(hrefs[nlinks], sv, HREF_SZ); link_hid[nlinks] = -1; cur_link = nlinks++;
+            add_word(seq(name, "audio") ? "[Audio]" : "[Video]", seq(name, "audio") ? 7 : 7);
+            cur_link = save;
+        }
     } else if (seq(name, "a")) {
         if (!closing) {
             char h[HREF_SZ];
@@ -1071,6 +1079,16 @@ static void fetch(const char *target, int redirects)
         int has_html = 0, has_text = starts(ctype, "text/");
         for (int i = 0; ctype[i]; i++) if (starts(ctype + i, "html")) has_html = 1;
         html = has_html; text = has_text && !has_html;
+        if (starts(ctype, "audio/") || starts(ctype, "video/")) {
+            int isv = starts(ctype, "video/");
+            if (r - (int)body_off < 12) { show_error("Archivo de medios vacío."); return; }
+            if (escribir_archivo(isv ? "/disco/video.avi" : "/disco/sonido.wav", resp + body_off, (u32)r - body_off) != 0) { show_error("No se pudo guardar el archivo (hace falta el disco)."); return; }
+            int ok = isv || sonido_wav("/disco/sonido.wav") == 0;
+            page_html(isv ? "<h2>Vídeo guardado</h2><p>Se guardó en /disco/video.avi. En el terminal escribe <b>ejecutar video</b> para verlo (AVI Motion-JPEG con sonido en /disco/video.wav).</p><p>Usa Atrás para volver.</p>"
+                          : ok ? "<h2>Reproduciendo audio</h2><p>Sonando desde /disco/sonido.wav.</p><p>Usa Atrás para volver.</p>"
+                               : "<h2>No se pudo reproducir</h2><p>Hace falta un WAV PCM (8/16 bits) y una tarjeta de sonido AC97.</p><p>Usa Atrás para volver.</p>");
+            return;
+        }
         if (!has_html && !has_text) { show_error("Este tipo de archivo no se puede mostrar."); return; }
     }
     npics = 0; pic_used = 0; nfields = 0; nforms = 0; focus = -1;

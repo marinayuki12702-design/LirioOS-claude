@@ -209,3 +209,6 @@ Controlador Intel AC'97 (`kernel/audio.h`): comandos `sonido` (tono de 440 Hz) y
 
 ## Reproductor de vídeo (0.28)
 Programa `video` (`ejecutar video`): reproduce `/disco/video.avi` (AVI con fotogramas Motion-JPEG, hasta 3 MiB) con el decodificador JPEG propio, y `/disco/video.wav` como sonido si existe. Esc sale, Espacio reinicia. Nuevas llamadas: 20 `sonido_wav(ruta)` y 21 `leer_archivo_grande(ruta, buf, max)`. Crear un vídeo de prueba: `ffmpeg -i x.mp4 -vf scale=320:-2 -r 10 -c:v mjpeg -q:v 6 -an video.avi` y `ffmpeg -i x.mp4 -vn -ar 22050 -ac 1 video.wav`.
+
+## Audio y vídeo en el navegador (0.28)
+`<audio src>`, `<video src>` y `<source src>` aparecen como enlaces [Audio]/[Video]. Abrir una dirección con tipo `audio/*` (WAV PCM, hasta ~115 KB) la guarda en `/disco/sonido.wav` y la reproduce; con tipo `video/*` guarda `/disco/video.avi` para `ejecutar video`. `escribir_archivo` admite hasta 3 MiB en el disco.

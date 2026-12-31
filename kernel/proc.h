@@ -453,8 +453,14 @@ static int sys_leer_archivo(u32 upath, u32 ubuf, u32 max)
 static int sys_escribir_archivo(u32 upath, u32 udata, u32 len)
 {
     char name[PATH_MAX], full[PATH_MAX];
-    if (len > FILE_MAX || !user_cstr(upath, name, sizeof(name)) || !path_resolve(name, full)) return -1;
+    if (len > 3u * 1024u * 1024u || !user_cstr(upath, name, sizeof(name)) || !path_resolve(name, full)) return -1;
     if (len && !user_range_ok(udata, len)) return -1;
+    if (len > FILE_MAX) {                           /* archivos grandes: solo al disco, directo desde el programa */
+        if (!is_disk(full)) return -1;
+        int ok2 = fat_ready && fat_write_file(disk_rel(full), (const u8 *)udata, len);
+        disk_forget();
+        return ok2 ? 0 : -1;
+    }
     u8 *tmp = (u8 *)kmalloc(len + 1);
     if (!tmp) return -1;
     for (u32 i = 0; i < len; i++) tmp[i] = ((const u8 *)udata)[i];
