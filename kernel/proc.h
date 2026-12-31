@@ -482,6 +482,7 @@ static int uw_mine(u32 id)
  *   10 ventana_crear  11 ventana_rect  12 ventana_texto  13 ventana_mostrar  14 ventana_evento (ventanas gráficas)
  *   6 leer_tecla()   7 leer_archivo(ruta, buf, max)   8 escribir_archivo(ruta, datos, largo)   9 sbrk(bytes) */
 static void sys_http(struct exc_frame *f);
+static int sys_play_wav(const char *arg);
 
 void syscall_handler(struct exc_frame *f)
 {
@@ -610,6 +611,20 @@ void syscall_handler(struct exc_frame *f)
             schedule();
             if (!uw_mine((u32)id)) { f->eax = (u32)-1; break; }
         }
+        break;
+    }
+    case 21: {                                      /* leer_archivo_grande(ruta, buf, max): del disco, directo al programa (hasta 3 MiB) */
+        char name[PATH_MAX], full[PATH_MAX];
+        u32 len = 0;
+        if (f->edx > 3u * 1024u * 1024u || !user_cstr(f->ebx, name, sizeof(name)) || !path_resolve(name, full) || !is_disk(full)
+            || !user_range_ok(f->ecx, f->edx) || !fat_read_file(disk_rel(full), (u8 *)f->ecx, f->edx, &len)) { f->eax = (u32)-1; break; }
+        f->eax = len;
+        break;
+    }
+    case 20: {                                      /* sonido_wav(ruta): reproduce un WAV del disco sin esperar */
+        char name[PATH_MAX];
+        if (!user_cstr(f->ebx, name, sizeof(name))) { f->eax = (u32)-1; break; }
+        f->eax = (u32)sys_play_wav(name);
         break;
     }
     case 18:                                        /* red_http(url, buf, max, &[estado, inicio_cuerpo]) */

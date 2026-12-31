@@ -206,3 +206,6 @@ Sin HelloRetryRequest, sin ChaCha20 ni AES-256, sin reanudación de sesión, sin
 
 ## Sonido (0.28)
 Controlador Intel AC'97 (`kernel/audio.h`): comandos `sonido` (tono de 440 Hz) y `reproducir /disco/x.wav` (WAV PCM 8/16 bits, mono/estéreo, remuestreado a 48 kHz). En VirtualBox hay que elegir el controlador de audio "ICH AC97". Verificado en QEMU capturando la salida.
+
+## Reproductor de vídeo (0.28)
+Programa `video` (`ejecutar video`): reproduce `/disco/video.avi` (AVI con fotogramas Motion-JPEG, hasta 3 MiB) con el decodificador JPEG propio, y `/disco/video.wav` como sonido si existe. Esc sale, Espacio reinicia. Nuevas llamadas: 20 `sonido_wav(ruta)` y 21 `leer_archivo_grande(ruta, buf, max)`. Crear un vídeo de prueba: `ffmpeg -i x.mp4 -vf scale=320:-2 -r 10 -c:v mjpeg -q:v 6 -an video.avi` y `ffmpeg -i x.mp4 -vn -ar 22050 -ac 1 video.wav`.

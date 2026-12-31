@@ -681,18 +681,17 @@ static void cmd_red(void)
 }
 
 /* reproducir archivo.wav : PCM de 8 o 16 bits, mono o estéreo, cualquier frecuencia (hasta ~20 s) */
-static void cmd_reproducir(const char *arg)
+static const char *play_wav_path(const char *arg, u32 *secs)
 {
     static u8 *raw; static s16 *out;
     char full[PATH_MAX];
-    if (!arg[0]) { con_print("uso: reproducir /disco/archivo.wav\n", ATTR_NORMAL); return; }
-    if (!ac_ok && !audio_init()) { con_print("No hay tarjeta de sonido AC'97\n", ATTR_NORMAL); return; }
-    if (!path_resolve(arg, full) || !is_disk(full)) { con_print("Indica un archivo del disco (ruta /disco/...)\n", ATTR_NORMAL); return; }
+    if (!ac_ok && !audio_init()) { return "No hay tarjeta de sonido AC'97"; }
+    if (!path_resolve(arg, full) || !is_disk(full)) { return "Indica un archivo del disco (ruta /disco/...)"; }
     if (!raw) { raw = (u8 *)pmm_alloc_run(AC_BUF_BYTES / PAGE_SIZE); out = (s16 *)pmm_alloc_run(AC_BUF_BYTES / PAGE_SIZE); }
-    if (!raw || !out) { con_print("Sin memoria para el sonido\n", ATTR_NORMAL); return; }
+    if (!raw || !out) { return "Sin memoria para el sonido"; }
     u32 len = 0;
-    if (!fat_read_file(disk_rel(full), raw, AC_BUF_BYTES, &len) || len < 44) { con_print("No pude leer el archivo\n", ATTR_NORMAL); return; }
-    if (!(raw[0] == 'R' && raw[1] == 'I' && raw[2] == 'F' && raw[3] == 'F' && raw[8] == 'W' && raw[9] == 'A' && raw[10] == 'V' && raw[11] == 'E')) { con_print("No es un WAV\n", ATTR_NORMAL); return; }
+    if (!fat_read_file(disk_rel(full), raw, AC_BUF_BYTES, &len) || len < 44) { return "No pude leer el archivo"; }
+    if (!(raw[0] == 'R' && raw[1] == 'I' && raw[2] == 'F' && raw[3] == 'F' && raw[8] == 'W' && raw[9] == 'A' && raw[10] == 'V' && raw[11] == 'E')) { return "No es un WAV"; }
     u32 pos = 12, ch = 0, rate = 0, bits = 0, fmt = 0, dpos = 0, dlen = 0;
     while (pos + 8 <= len) {
         u32 sz = rd32(raw + pos + 4);
@@ -700,7 +699,7 @@ static void cmd_reproducir(const char *arg)
         else if (raw[pos] == 'd' && raw[pos + 1] == 'a' && raw[pos + 2] == 't' && raw[pos + 3] == 'a') { dpos = pos + 8; dlen = sz; break; }
         pos += 8 + sz + (sz & 1);
     }
-    if (fmt != 1 || (bits != 8 && bits != 16) || (ch != 1 && ch != 2) || !rate || !dpos) { con_print("Solo se admite WAV PCM de 8/16 bits, mono o estéreo\n", ATTR_NORMAL); return; }
+    if (fmt != 1 || (bits != 8 && bits != 16) || (ch != 1 && ch != 2) || !rate || !dpos) { return "Solo se admite WAV PCM de 8/16 bits, mono o estéreo"; }
     if (dpos + dlen > len) dlen = len - dpos;
     u32 bpf = ch * bits / 8, nin = dlen / bpf;
     u32 nout = nin / rate * AC_RATE + (nin % rate) * AC_RATE / rate;
@@ -715,8 +714,21 @@ static void cmd_reproducir(const char *arg)
         out[i * 2] = l; out[i * 2 + 1] = r;
     }
     audio_play(out, nout);
-    con_print("Reproduciendo ", ATTR_NORMAL); put_num(nout / AC_RATE, ATTR_NORMAL); con_print(" s...\n", ATTR_NORMAL);
+    *secs = nout / AC_RATE;
+    return 0;
 }
+
+static int sys_play_wav(const char *arg) { u32 s; return play_wav_path(arg, &s) ? -1 : 0; }
+
+static void cmd_reproducir(const char *arg)
+{
+    u32 s = 0;
+    if (!arg[0]) { con_print("uso: reproducir /disco/archivo.wav\n", ATTR_NORMAL); return; }
+    const char *err = play_wav_path(arg, &s);
+    if (err) { con_print(err, ATTR_NORMAL); con_putc('\n', ATTR_NORMAL); return; }
+    con_print("Reproduciendo ", ATTR_NORMAL); put_num(s, ATTR_NORMAL); con_print(" s...\n", ATTR_NORMAL);
+}
+
 
 static void cmd_pci(void)
 {

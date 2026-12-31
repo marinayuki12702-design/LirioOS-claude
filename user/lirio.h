@@ -59,6 +59,11 @@ static inline void ventana_mostrar(int v) { sys(13, (u32)v, 0, 0); }
 /* Devuelve 1 si hay evento (en *e), 0 si no hay (sin esperar), -1 si la ventana ya no existe */
 static inline int ventana_evento(int v, struct evento *e, int esperar) { return sys5(14, (u32)v, (u32)e, (u32)esperar, 0, 0); }
 
+/* Como leer_archivo pero solo del disco y hasta 3 MiB (lee directo al buffer) */
+static inline int leer_archivo_grande(const char *ruta, void *buf, u32 max) { return sys(21, (u32)ruta, (u32)buf, max); }
+/* Reproduce un WAV del disco (sin esperar); devuelve 0 o -1 */
+static inline int sonido_wav(const char *ruta) { return sys(20, (u32)ruta, 0, 0); }
+
 static inline u32 largo(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 static inline void texto(const char *s) { escribir(s, largo(s)); }
 static inline void numero(u32 v)
