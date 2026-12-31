@@ -214,3 +214,5 @@ Programa `video` (`ejecutar video`): reproduce `/disco/video.avi` (AVI con fotog
 `<audio src>`, `<video src>` y `<source src>` aparecen como enlaces [Audio]/[Video]. Abrir una dirección con tipo `audio/*` (WAV PCM, hasta ~115 KB) la guarda en `/disco/sonido.wav` y la reproduce; con tipo `video/*` guarda `/disco/video.avi` para `ejecutar video`. `escribir_archivo` admite hasta 3 MiB en el disco.
 
 Vídeo dentro del navegador: una dirección con tipo `video/*` (AVI Motion-JPEG de hasta ~115 KB, unos segundos a poca resolución) se reproduce en la propia ventana del navegador (Esc para parar); si no se puede, se guarda en `/disco/video.avi`.
+
+Vídeo por trozos: si el AVI es más grande que el búfer, el navegador lo lee con peticiones `Range` (trozos de ~100 KB) y lo reproduce a medida que llega, sin límite de tamaño (el servidor debe admitir `Range`; la mayoría lo hacen). Probado con un AVI de 447 KB contra un servidor con Range.

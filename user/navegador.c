@@ -1072,6 +1072,89 @@ static int play_avi_inline(u8 *a, u32 n)
     return shown;
 }
 
+/* Pide un trozo del archivo con "Range" y lo deja en resp; devuelve los bytes del cuerpo o -1 */
+static int rng_fetch(const char *target, u32 off, u32 len)
+{
+    u32 info[2] = { 0, 0 };
+    char full_url[260], hdr[64];
+    u32 n = 0, rq[4] = { 0, 0, 0, 0 };
+    if (!starts(target, "https://") && !starts(target, "http://")) { const char *pre = "http://"; for (; n < 7; n++) full_url[n] = pre[n]; }
+    for (u32 i = 0; target[i] && n < 258; i++) full_url[n++] = target[i];
+    full_url[n] = 0;
+    int m = 0;
+    const char *h1 = "Range: bytes=";
+    while (*h1) hdr[m++] = *h1++;
+    u32 vals[2] = { off, off + len - 1 };
+    for (int j = 0; j < 2; j++) {
+        char tmp[12]; int d = 0; u32 x = vals[j];
+        do { tmp[d++] = (char)('0' + x % 10); x /= 10; } while (x);
+        while (d) hdr[m++] = tmp[--d];
+        if (!j) hdr[m++] = '-';
+    }
+    hdr[m++] = '\r'; hdr[m++] = '\n'; hdr[m] = 0;
+    rq[2] = (u32)hdr;
+    int r = sys5(18, (u32)full_url, (u32)resp, RESP_SZ, (u32)info, (u32)rq);
+    if (r < 0) return -1;
+    if (info[0] != 206 && !(info[0] == 200 && off == 0)) return -1;
+    body_off = info[1];
+    return r - (int)info[1];
+}
+
+/* Vídeo grande: se lee por trozos con "Range" (el servidor debe admitirlo) y se reproduce a medida que llega */
+static int play_avi_stream(const char *target, u32 total)
+{
+    int n = rng_fetch(target, 0, 100000);
+    if (n < 12) return 0;
+    u8 *a = resp + body_off;
+    if (a[8] != 'A' || a[9] != 'V' || a[10] != 'I') return 0;
+    u32 us = 40000, pos = 0, end = 0;
+    for (u32 q = 12; q + 12 <= (u32)n;) {
+        u32 sz = le32v(a + q + 4);
+        if (a[q] == 'L' && a[q + 1] == 'I' && a[q + 2] == 'S' && a[q + 3] == 'T') {
+            if (a[q + 8] == 'm' && a[q + 9] == 'o' && a[q + 10] == 'v' && a[q + 11] == 'i') { pos = q + 12; end = q + 8 + sz; break; }
+            q += 12;
+        } else {
+            if (a[q] == 'a' && a[q + 1] == 'v' && a[q + 2] == 'i' && a[q + 3] == 'h') us = le32v(a + q + 8);
+            q += 8 + sz + (sz & 1);
+        }
+    }
+    if (!pos) return 0;
+    if (end > total) end = total;
+    u32 tf = us / 10000; if (!tf) tf = 1;
+    u32 t0 = ticks(), k = 0;
+    int shown = 0;
+    ventana_rect(v, 0, TB, CW, VH, 0x000000);
+    while (pos + 8 <= end) {
+        n = rng_fetch(target, pos, 100000);
+        if (n < 8) break;
+        a = resp + body_off;
+        u32 q = 0;
+        while (q + 8 <= (u32)n) {
+            u32 sz = le32v(a + q + 4);
+            if (8 + sz > (u32)n - q) break;                       /* el resto llega en el siguiente trozo */
+            if (a[q + 2] == 'd' && a[q + 3] == 'c' && sz > 4) {
+                struct want wt = { CW, VH, 0 };
+                int w, h;
+                if (img_decode(a + q + 8, sz, &wt, 0, picpix, PIC_POOL, &w, &h) == IMG_OK) {
+                    ventana_pixeles(v, (CW - w) / 2, TB + (VH - h) / 2, w, h, picpix);
+                    ventana_mostrar(v);
+                    shown = 1;
+                }
+                k++;
+                struct evento e;
+                int r;
+                while ((r = ventana_evento(v, &e, 0)) == 1) if (e.tipo == 1 && e.a == 27) return shown;
+                if (r < 0) salir(0);
+                while ((int)(t0 + k * tf - ticks()) > 0) dormir(1);
+            }
+            q += 8 + sz + (sz & 1);
+        }
+        if (q == 0) break;                                        /* un fotograma no cabe en el trozo */
+        pos += q;
+    }
+    return shown;
+}
+
 static void fetch(const char *target, int redirects)
 {
     u32 info[2] = { 0, 0 };
@@ -1127,6 +1210,17 @@ static void fetch(const char *target, int redirects)
         if (starts(ctype, "audio/") || starts(ctype, "video/")) {
             int isv = starts(ctype, "video/");
             if (r - (int)body_off < 12) { show_error("Archivo de medios vacío."); return; }
+            char cl[20];
+            u32 clen = 0;
+            if (isv && find_header("content-length", cl, sizeof(cl))) for (int i = 0; cl[i] >= '0' && cl[i] <= '9'; i++) clen = clen * 10 + (u32)(cl[i] - '0');
+            if (isv && clen > (u32)r - body_off) {
+                char tgt[200];
+                scopy(tgt, target, sizeof(tgt));
+                set_status("Reproduciendo vídeo (Esc para parar)");
+                if (play_avi_stream(tgt, clen)) { page_html("<h2>Vídeo terminado</h2><p>Usa Atrás para volver.</p>"); set_status("Listo"); }
+                else show_error("No se pudo reproducir el vídeo por trozos (hace falta un AVI Motion-JPEG y un servidor con Range).");
+                return;
+            }
             if (isv && play_avi_inline(resp + body_off, (u32)r - body_off)) {
                 page_html("<h2>Vídeo terminado</h2><p>Usa Atrás para volver.</p>"); set_status("Listo");
                 return;
