@@ -212,3 +212,5 @@ Programa `video` (`ejecutar video`): reproduce `/disco/video.avi` (AVI con fotog
 
 ## Audio y vídeo en el navegador (0.28)
 `<audio src>`, `<video src>` y `<source src>` aparecen como enlaces [Audio]/[Video]. Abrir una dirección con tipo `audio/*` (WAV PCM, hasta ~115 KB) la guarda en `/disco/sonido.wav` y la reproduce; con tipo `video/*` guarda `/disco/video.avi` para `ejecutar video`. `escribir_archivo` admite hasta 3 MiB en el disco.
+
+Vídeo dentro del navegador: una dirección con tipo `video/*` (AVI Motion-JPEG de hasta ~115 KB, unos segundos a poca resolución) se reproduce en la propia ventana del navegador (Esc para parar); si no se puede, se guarda en `/disco/video.avi`.

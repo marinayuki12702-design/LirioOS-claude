@@ -1027,6 +1027,51 @@ static void store_cookies(const u8 *b, u32 hl, const char *host)
 }
 
 static void js_page_start_fwd(void);
+static u32 le32v(const u8 *q) { return q[0] | (q[1] << 8) | (q[2] << 16) | ((u32)q[3] << 24); }
+/* Reproduce un AVI Motion-JPEG (ya descargado en 'a') dentro de la ventana; devuelve 1 si mostró algún fotograma */
+static int play_avi_inline(u8 *a, u32 n)
+{
+    if (n < 12 || a[8] != 'A' || a[9] != 'V' || a[10] != 'I') return 0;
+    u32 us = 40000, movi = 0, end = 0;
+    for (u32 q = 12; q + 12 <= n;) {
+        u32 sz = le32v(a + q + 4);
+        if (a[q] == 'L' && a[q + 1] == 'I' && a[q + 2] == 'S' && a[q + 3] == 'T') {
+            if (a[q + 8] == 'm' && a[q + 9] == 'o' && a[q + 10] == 'v' && a[q + 11] == 'i') { movi = q + 12; end = q + 8 + sz; break; }
+            q += 12;
+        } else {
+            if (a[q] == 'a' && a[q + 1] == 'v' && a[q + 2] == 'i' && a[q + 3] == 'h') us = le32v(a + q + 8);
+            q += 8 + sz + (sz & 1);
+        }
+    }
+    if (!movi) return 0;
+    if (end > n) end = n;
+    u32 tf = us / 10000; if (!tf) tf = 1;
+    u32 t0 = ticks(), k = 0;
+    int shown = 0;
+    set_status("Reproduciendo vídeo (Esc para parar)");
+    ventana_rect(v, 0, TB, CW, VH, 0x000000);
+    for (u32 q = movi; q + 8 <= end;) {
+        u32 sz = le32v(a + q + 4);
+        if (a[q + 2] == 'd' && a[q + 3] == 'c' && sz > 4 && q + 8 + sz <= end) {
+            struct want wt = { CW, VH, 0 };
+            int w, h;
+            if (img_decode(a + q + 8, sz, &wt, 0, picpix, PIC_POOL, &w, &h) == IMG_OK) {
+                ventana_pixeles(v, (CW - w) / 2, TB + (VH - h) / 2, w, h, picpix);
+                ventana_mostrar(v);
+                shown = 1;
+            }
+            k++;
+            struct evento e;
+            int r;
+            while ((r = ventana_evento(v, &e, 0)) == 1) if (e.tipo == 1 && e.a == 27) return shown;
+            if (r < 0) salir(0);
+            while ((int)(t0 + k * tf - ticks()) > 0) dormir(1);
+        }
+        q += 8 + sz + (sz & 1);
+    }
+    return shown;
+}
+
 static void fetch(const char *target, int redirects)
 {
     u32 info[2] = { 0, 0 };
@@ -1082,6 +1127,10 @@ static void fetch(const char *target, int redirects)
         if (starts(ctype, "audio/") || starts(ctype, "video/")) {
             int isv = starts(ctype, "video/");
             if (r - (int)body_off < 12) { show_error("Archivo de medios vacío."); return; }
+            if (isv && play_avi_inline(resp + body_off, (u32)r - body_off)) {
+                page_html("<h2>Vídeo terminado</h2><p>Usa Atrás para volver.</p>"); set_status("Listo");
+                return;
+            }
             if (escribir_archivo(isv ? "/disco/video.avi" : "/disco/sonido.wav", resp + body_off, (u32)r - body_off) != 0) { show_error("No se pudo guardar el archivo (hace falta el disco)."); return; }
             int ok = isv || sonido_wav("/disco/sonido.wav") == 0;
             page_html(isv ? "<h2>Vídeo guardado</h2><p>Se guardó en /disco/video.avi. En el terminal escribe <b>ejecutar video</b> para verlo (AVI Motion-JPEG con sonido en /disco/video.wav).</p><p>Usa Atrás para volver.</p>"
