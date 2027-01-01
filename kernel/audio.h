@@ -73,4 +73,74 @@ static s16 audio_sin(u32 ph)
     if (y > 32767) y = 32767;
     return (s16)(neg ? -y : y);
 }
+
+/* ---- Sonido en flujo: anillo de 32 trozos de 16 KiB que el programa va rellenando (48000 Hz, estéreo, 16 bits) ---- */
+#define AS_SLOTS 32
+#define AS_WORDS 8192                                   /* muestras (16 bits) por trozo: 85 ms */
+static int as_on;
+static u32 as_w, as_off;                                /* trozo que se está rellenando y palabras ya escritas en él */
+static u32 as_done;                                     /* trozos completos entregados desde el arranque */
+
+static void audio_stream_stop(void)
+{
+    if (!ac_ok) return;
+    outb((u16)(ac_nabm + 0x1B), 0x02);
+    for (volatile u32 w = 0; w < 100000; w++) { if (!(inb((u16)(ac_nabm + 0x1B)) & 2)) break; }
+    as_on = 0; as_w = 0; as_off = 0; as_done = 0;
+}
+
+static int audio_stream_start(void)
+{
+    if (!ac_ok) return 0;
+    if (!ac_buf) { ac_buf = pmm_alloc_run(AC_BUF_BYTES / PAGE_SIZE); ac_bdl = pmm_alloc_page(); }
+    if (!ac_buf || !ac_bdl) return 0;
+    audio_stream_stop();
+    u32 *bdl = (u32 *)ac_bdl;
+    for (u32 i = 0; i < AS_SLOTS; i++) { bdl[i * 2] = ac_buf + i * AS_WORDS * 2; bdl[i * 2 + 1] = AS_WORDS; }
+    outl((u16)(ac_nabm + 0x10), ac_bdl);
+    as_on = 1;
+    return 1;
+}
+
+static void audio_stream_kick(void)
+{
+    if (as_done < 4) return;                                           /* primero se acumula un poco para no cortar */
+    outb((u16)(ac_nabm + 0x15), (u8)((as_w + AS_SLOTS - 1) % AS_SLOTS));   /* último trozo válido */
+    if (as_done == 4 || (inw((u16)(ac_nabm + 0x16)) & 1)) {            /* arranca o se reanuda tras vaciarse */
+        outw((u16)(ac_nabm + 0x16), 0x1C);
+        outb((u16)(ac_nabm + 0x1B), 0x01);
+    }
+}
+
+/* Añade frames estéreo; devuelve cuántos ha aceptado (si el anillo está lleno, menos o 0: volver a intentar luego) */
+static u32 audio_stream_push(const s16 *pcm, u32 frames)
+{
+    if (!ac_ok) return 0;
+    if (!as_on && !audio_stream_start()) return 0;
+    s16 *ring = (s16 *)ac_buf;
+    u32 civ = (as_done >= 4) ? inb((u16)(ac_nabm + 0x14)) : 0, taken = 0;
+    while (taken < frames) {
+        if (as_off == 0 && ((as_w + 1) % AS_SLOTS) == civ && as_done >= 4) break;      /* no hay trozo libre */
+        if (as_off == 0 && as_done < 4 && as_done >= AS_SLOTS - 1) break;
+        u32 room = (AS_WORDS - as_off) / 2, n = frames - taken < room ? frames - taken : room;
+        s16 *d = ring + as_w * AS_WORDS + as_off;
+        for (u32 i = 0; i < n * 2; i++) d[i] = pcm[taken * 2 + i];
+        as_off += n * 2; taken += n;
+        if (as_off == AS_WORDS) { as_off = 0; as_w = (as_w + 1) % AS_SLOTS; as_done++; audio_stream_kick(); }
+    }
+    return taken;
+}
+
+/* Fin del flujo: completa con silencio el trozo a medias para que suene todo */
+static void audio_stream_end(void)
+{
+    if (!ac_ok || !as_on) return;
+    if (as_off) {
+        s16 *d = (s16 *)ac_buf + as_w * AS_WORDS;
+        for (u32 i = as_off; i < AS_WORDS; i++) d[i] = 0;
+        as_off = 0; as_w = (as_w + 1) % AS_SLOTS; as_done++;
+    }
+    if (as_done < 4) as_done = 4;
+    audio_stream_kick();
+}
 #endif

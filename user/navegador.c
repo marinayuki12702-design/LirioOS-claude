@@ -1100,6 +1100,87 @@ static int rng_fetch(const char *target, u32 off, u32 len)
     return r - (int)info[1];
 }
 
+/* ---- sonido acompañante del vídeo: el WAV con el mismo nombre (x.avi -> x.wav), leído también por trozos ---- */
+typedef short s16;
+#define AWAV_SZ 90000
+static u8 awav[AWAV_SZ + 4];
+static s16 apcm[2048 * 2 * 6];                  /* bloque convertido (hasta 6x de remuestreo) */
+static char aurl[220];
+static u32 a_rate, a_ch, a_bits, a_next, a_end, a_len, a_pos, a_acc, a_pend, a_pend_at, a_okay;
+
+static void audio_open(const char *target)
+{
+    a_okay = 0;
+    int n = 0;
+    while (target[n] && n < 200) { aurl[n] = target[n]; n++; }
+    aurl[n] = 0;
+    int q = n;
+    while (q > 0 && aurl[q - 1] != '/' && aurl[q - 1] != '.') q--;
+    if (q == 0 || aurl[q - 1] != '.') return;
+    aurl[q] = 'w'; aurl[q + 1] = 'a'; aurl[q + 2] = 'v'; aurl[q + 3] = 0;
+    int r = rng_fetch(aurl, 0, 4096);
+    if (r < 44) return;
+    u8 *a = resp + body_off;
+    if (a[0] != 'R' || a[8] != 'W') return;
+    u32 ds = 0;
+    for (u32 c = 12; c + 8 <= (u32)r;) {
+        u32 sz = le32v(a + c + 4);
+        if (a[c] == 'f' && a[c + 1] == 'm' && a[c + 2] == 't' && c + 24 <= (u32)r) {
+            if ((a[c + 8] | (a[c + 9] << 8)) != 1) return;                     /* solo PCM */
+            a_ch = a[c + 10] | (a[c + 11] << 8);
+            a_rate = le32v(a + c + 12);
+            a_bits = a[c + 22] | (a[c + 23] << 8);
+        } else if (a[c] == 'd' && a[c + 1] == 'a' && a[c + 2] == 't' && a[c + 3] == 'a') { ds = c + 8; a_len = sz; break; }
+        c += 8 + sz + (sz & 1);
+    }
+    if (!ds || a_bits != 16 || a_ch < 1 || a_ch > 2 || a_rate < 8000 || a_rate > 48000) return;
+    a_next = ds; a_end = ds + a_len;
+    a_pos = a_pend = a_pend_at = 0; a_acc = 0; a_okay = 1;
+    awav[0] = 0;
+    a_pos = 0; a_len = 0;                                                       /* a_len = bytes cargados en awav */
+    a_pos = 0;
+}
+
+/* Mantiene el flujo de sonido alimentado: rellena awav si queda poco y convierte a 48 kHz estéreo */
+static void audio_pump(int allow_fetch)
+{
+    if (!a_okay) return;
+    u32 fb = a_ch * 2;                                                          /* bytes por frame de entrada */
+    for (int guard = 0; guard < 8; guard++) {
+        if (a_pend_at < a_pend) {                                               /* primero lo que quedó sin aceptar */
+            u32 acc = (u32)audio_empujar(apcm + a_pend_at * 2, a_pend - a_pend_at);
+            a_pend_at += acc;
+            if (a_pend_at < a_pend) return;
+        }
+        a_pend = a_pend_at = 0;
+        if (a_len - a_pos < fb * 1024 && a_next < a_end && allow_fetch && (a_len - a_pos) < AWAV_SZ / 2) {
+            u32 left = a_len - a_pos;
+            for (u32 i = 0; i < left; i++) awav[i] = awav[a_pos + i];
+            a_len = left; a_pos = 0;
+            u32 want = AWAV_SZ - a_len, rest = a_end - a_next;
+            if (want > rest) want = rest;
+            want -= want % fb;
+            if (want) {
+                int r = rng_fetch(aurl, a_next, want);
+                if (r <= 0) { a_next = a_end; }
+                else { if ((u32)r > want) r = (int)want; for (int i = 0; i < r; i++) awav[a_len + (u32)i] = resp[body_off + (u32)i]; a_len += (u32)r; a_next += (u32)r; }
+            }
+        }
+        u32 frames = (a_len - a_pos) / fb;
+        if (frames == 0) { if (a_next >= a_end) { audio_fin(0); a_okay = 0; } return; }
+        if (frames > 1024) frames = 1024;
+        u32 no = 0;
+        for (u32 i = 0; i < frames; i++) {
+            const u8 *s = awav + a_pos + i * fb;
+            s16 l = (s16)(s[0] | (s[1] << 8)), rr = a_ch == 2 ? (s16)(s[2] | (s[3] << 8)) : l;
+            a_acc += 48000;
+            while (a_acc >= a_rate) { a_acc -= a_rate; apcm[no * 2] = l; apcm[no * 2 + 1] = rr; no++; }
+        }
+        a_pos += frames * fb;
+        a_pend = no; a_pend_at = 0;
+    }
+}
+
 /* Vídeo grande: se lee por trozos con "Range" (el servidor debe admitirlo) y se reproduce a medida que llega */
 static int play_avi_stream(const char *target, u32 total)
 {
@@ -1121,10 +1202,13 @@ static int play_avi_stream(const char *target, u32 total)
     if (!pos) return 0;
     if (end > total) end = total;
     u32 tf = us / 10000; if (!tf) tf = 1;
+    audio_open(target);
+    audio_pump(1);
     u32 t0 = ticks(), k = 0;
     int shown = 0;
     ventana_rect(v, 0, TB, CW, VH, 0x000000);
     while (pos + 8 <= end) {
+        audio_pump(1);
         n = rng_fetch(target, pos, 100000);
         if (n < 8) break;
         a = resp + body_off;
@@ -1143,15 +1227,17 @@ static int play_avi_stream(const char *target, u32 total)
                 k++;
                 struct evento e;
                 int r;
-                while ((r = ventana_evento(v, &e, 0)) == 1) if (e.tipo == 1 && e.a == 27) return shown;
-                if (r < 0) salir(0);
-                while ((int)(t0 + k * tf - ticks()) > 0) dormir(1);
+                while ((r = ventana_evento(v, &e, 0)) == 1) if (e.tipo == 1 && e.a == 27) { audio_fin(1); return shown; }
+                if (r < 0) { audio_fin(1); salir(0); }
+                audio_pump(0);
+                while ((int)(t0 + k * tf - ticks()) > 0) { audio_pump(0); dormir(1); }
             }
             q += 8 + sz + (sz & 1);
         }
         if (q == 0) break;                                        /* un fotograma no cabe en el trozo */
         pos += q;
     }
+    if (a_okay) { audio_pump(0); audio_fin(0); }
     return shown;
 }
 

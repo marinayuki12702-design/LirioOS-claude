@@ -61,6 +61,9 @@ static inline int ventana_evento(int v, struct evento *e, int esperar) { return 
 
 /* Como leer_archivo pero solo del disco y hasta 3 MiB (lee directo al buffer) */
 static inline int leer_archivo_grande(const char *ruta, void *buf, u32 max) { return sys(21, (u32)ruta, (u32)buf, max); }
+/* Sonido en flujo: PCM 48000 Hz estéreo 16 bits; devuelve los frames aceptados (0 si el anillo está lleno) */
+static inline int audio_empujar(const void *pcm, u32 frames) { return sys(22, (u32)pcm, frames, 0); }
+static inline void audio_fin(int parar) { sys(23, (u32)parar, 0, 0); }
 /* Reproduce un WAV del disco (sin esperar); devuelve 0 o -1 */
 static inline int sonido_wav(const char *ruta) { return sys(20, (u32)ruta, 0, 0); }
 

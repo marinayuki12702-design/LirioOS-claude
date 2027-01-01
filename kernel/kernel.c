@@ -718,6 +718,8 @@ static const char *play_wav_path(const char *arg, u32 *secs)
     return 0;
 }
 
+static u32 sys_audio_push(const void *pcm, u32 frames) { if (!ac_ok && !audio_init()) return 0; return audio_stream_push((const s16 *)pcm, frames); }
+static void sys_audio_end(int stop) { if (stop) audio_stream_stop(); else audio_stream_end(); }
 static int sys_play_wav(const char *arg) { u32 s; return play_wav_path(arg, &s) ? -1 : 0; }
 
 static void cmd_reproducir(const char *arg)

@@ -216,3 +216,5 @@ Programa `video` (`ejecutar video`): reproduce `/disco/video.avi` (AVI con fotog
 Vídeo dentro del navegador: una dirección con tipo `video/*` (AVI Motion-JPEG de hasta ~115 KB, unos segundos a poca resolución) se reproduce en la propia ventana del navegador (Esc para parar); si no se puede, se guarda en `/disco/video.avi`.
 
 Vídeo por trozos: si el AVI es más grande que el búfer, el navegador lo lee con peticiones `Range` (trozos de ~100 KB) y lo reproduce a medida que llega, sin límite de tamaño (el servidor debe admitir `Range`; la mayoría lo hacen). Probado con un AVI de 447 KB contra un servidor con Range.
+
+Sonido del vídeo en el navegador: al reproducir `x.avi` por trozos, el navegador busca `x.wav` en la misma carpeta (WAV PCM 16 bits, 8–48 kHz, mono o estéreo), lo lee también por trozos con `Range`, lo remuestrea a 48 kHz y lo envía al anillo de sonido del núcleo (llamadas 22 `audio_empujar` y 23 `audio_fin`). Probado: 8 s de vídeo con un tono de 440 Hz, sin cortes.

@@ -489,6 +489,8 @@ static int uw_mine(u32 id)
  *   6 leer_tecla()   7 leer_archivo(ruta, buf, max)   8 escribir_archivo(ruta, datos, largo)   9 sbrk(bytes) */
 static void sys_http(struct exc_frame *f);
 static int sys_play_wav(const char *arg);
+static u32 sys_audio_push(const void *pcm, u32 frames);
+static void sys_audio_end(int stop);
 
 void syscall_handler(struct exc_frame *f)
 {
@@ -619,6 +621,14 @@ void syscall_handler(struct exc_frame *f)
         }
         break;
     }
+    case 22:                                        /* audio_empujar(pcm, frames): añade sonido 48 kHz estéreo 16 bits al flujo */
+        if (f->ecx > 65536 || !user_range_ok(f->ebx, f->ecx * 4)) { f->eax = (u32)-1; break; }
+        f->eax = sys_audio_push((const void *)f->ebx, f->ecx);
+        break;
+    case 23:                                        /* audio_fin(parar): 0 = termina de sonar lo pendiente, 1 = corta */
+        sys_audio_end((int)f->ebx);
+        f->eax = 0;
+        break;
     case 21: {                                      /* leer_archivo_grande(ruta, buf, max): del disco, directo al programa (hasta 3 MiB) */
         char name[PATH_MAX], full[PATH_MAX];
         u32 len = 0;
